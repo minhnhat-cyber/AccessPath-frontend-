@@ -2,6 +2,10 @@
 
 AccessPath is a campus walking-route accessibility project. It evaluates walking-route candidates against community-reported obstacles for wheelchair users, blind or low-vision users, and people with limited mobility.
 
+## Contributors
+
+- Cancan
+
 ## Current application flow
 
 1. Select an origin, destination, and accessibility profile.
