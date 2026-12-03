@@ -1,75 +1,25 @@
-# React + TypeScript + Vite
+# AccessPath
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+AccessPath is a campus walking-route accessibility project. It evaluates walking-route candidates against community-reported obstacles for wheelchair users, blind or low-vision users, and people with limited mobility.
 
-Currently, two official plugins are available:
+## Current application flow
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Select an origin, destination, and accessibility profile.
+2. Request walking-route candidates from configured routing providers.
+3. Match active obstacle reports to candidate paths.
+4. Rank candidates deterministically: confirmed impassable reports, unverified impassable reports, difficult sections, then distance.
+5. Review ordered warnings and submit or confirm obstacle reports.
 
-## React Compiler
+A route score reflects reports available to the application. It does not certify that a route is safe or accessible. Unverified reports remain visible in the results.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Local development
 
-## Expanding the ESLint configuration
+Start the backend in `../accesspath-backend` and the frontend in this directory. The frontend uses `/api/*`; Vite forwards those requests to the backend and attaches the server-side `AI_ANALYZE_TOKEN`. The browser never receives that token.
 
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
+Set the required provider keys and `MONGODB_URI` in the backend environment. The Google Maps JavaScript API key is returned by the backend configuration endpoint and delivered to the browser; restrict it to the project's allowed web origins and required APIs. Keep the backend token and database credentials server-side. For deployment, route frontend `/api/*` requests to this backend; the Vite proxy is for local development only.
 
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
+Register or sign in from the app menu before submitting or confirming an obstacle report. Nearby same-category reports are suggestions; verify that they describe the same physical obstacle before merging them.
 
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
+## Scope for evaluation
 
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
-
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
-
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
-
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
-```
+The defense focuses on the deterministic route-evaluation workflow and transparent obstacle warnings. The evaluation uses obstacle reports submitted through the app. For controlled evaluation without field deployment, use a labelled set of synthetic user reports and derive challenge/trust values from those reports. Clearly identify synthetic records as simulated, not field-collected. AI-generated report text, GPS/voice navigation, and additional campus coverage should be described as supporting prototype work unless they are separately validated with the advisor and field data.
