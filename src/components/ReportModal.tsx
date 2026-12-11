@@ -7,6 +7,7 @@ import AddAPhotoRoundedIcon from '@mui/icons-material/AddAPhotoRounded'
 import MergeTypeRoundedIcon from '@mui/icons-material/MergeTypeRounded'
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
 import { CAMPUSES, NEEDS_PROFILES, OBSTACLE_CATEGORIES, OBSTACLE_TAGS, PATH_CONTEXTS } from '../data/campuses'
+import { requestAiDraft } from '../engine/aiDraft'
 import {
   findDuplicateObstacle,
   generateAiDraftDescription,
@@ -144,32 +145,25 @@ export function ReportModal({
   }
 
   async function handleAiDraft() {
-    const fallback = generateAiDraftDescription({
-      type,
-      locationName: locationName || CAMPUSES[campus].name,
-      duration,
-      pathContext: pathContext || undefined,
-      impacts,
-      tags,
-    })
     const revision = descriptionRevision.current
     setDraftPending(true)
-    setAiStatus('Drafting…')
+    setAiStatus(photo ? 'Drafting with AI from form details and photo…' : 'Drafting with AI from form details…')
     try {
-      const facts = JSON.stringify({ type, duration, pathContext: pathContext || undefined, impacts, tags })
-      const response = await fetch('/api/ai/draft', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ facts }),
+      const result = await requestAiDraft({
+        locationName: locationName || CAMPUSES[campus].name,
+        title,
+        type,
+        duration,
+        pathContext: pathContext || undefined,
+        impacts,
+        tags,
+        userNotes: description,
+        photo,
       })
-      if (!response.ok) throw new Error('Draft unavailable')
-      const data = await response.json() as { draft?: string }
-      if (!data.draft) throw new Error('Draft unavailable')
-      if (descriptionRevision.current === revision) setDescription(data.draft)
-      setAiStatus(descriptionRevision.current === revision ? 'Review and edit the draft before sending.' : '')
-    } catch {
-      if (descriptionRevision.current === revision) setDescription(fallback)
-      setAiStatus(descriptionRevision.current === revision ? 'AI unavailable. Draft made from your selections.' : '')
+      if (descriptionRevision.current === revision) {
+        setDescription(result.draft)
+        setAiStatus(result.statusMessage)
+      }
     } finally {
       setDraftPending(false)
     }
@@ -464,8 +458,7 @@ export function ReportModal({
                 disabled={draftPending}
               >
                 <AutoAwesomeRoundedIcon sx={{ fontSize: 15 }} />
-                AI Draft Description
-                <span className="gm-exp-badge">Experimental</span>
+                {photo ? 'AI Draft Description (with photo)' : 'AI Draft Description'}
               </button>
             </div>
             <textarea
