@@ -27,3 +27,9 @@ Register or sign in from the app menu before submitting or confirming an obstacl
 ## Scope for evaluation
 
 The defense focuses on the deterministic route-evaluation workflow and transparent obstacle warnings. The evaluation uses obstacle reports submitted through the app. For controlled evaluation without field deployment, use a labelled set of synthetic user reports and derive challenge/trust values from those reports. Clearly identify synthetic records as simulated, not field-collected. AI-generated report text, GPS/voice navigation, and additional campus coverage should be described as supporting prototype work unless they are separately validated with the advisor and field data.
+
+## OpenStreetMap accessibility layer
+
+Use the **OSM accessibility** map control to load mapped steps, wheelchair access, wheelchair ramps, kerbs, incline and tactile paving near the current campus. Click a purple O marker/line or use the feature selector to inspect tags and open the original OSM feature. Missing information stays Unknown. The layer is separate from AccessPath obstacle reports and does not affect challenge/trust or route ranking.
+
+The backend endpoint `/api/osm?campus=huamak|suvarnabhumi` needs the existing backend authorization token, but no additional provider key. It queries a fixed campus area on demand, caps display at 300 features, caches per campus for 30 minutes and backs off for 60 seconds after errors. An unavailable feed and an empty result are distinct states. Public Overpass availability and campus data coverage are not guaranteed. Display attribution links to OpenStreetMap contributors and the ODbL license.

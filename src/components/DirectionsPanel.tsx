@@ -16,17 +16,26 @@ import ExpandLessRoundedIcon from '@mui/icons-material/ExpandLessRounded'
 import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded'
 import { NEEDS_PROFILES } from '../data/campuses'
-import { formatDistance, IMPACT_LABELS, TRUST_LABELS } from '../engine/routeEvaluator'
+import {
+  formatDistance,
+  IMPACT_LABELS,
+  MAX_HARD_DETOUR_RATIO,
+  PATH_CONTEXT_LABELS,
+  TRUST_LABELS,
+} from '../engine/routeEvaluator'
 import type {
   CampusId,
+  CandidateRoute,
   EvaluatedRoute,
   LatLng,
   NeedsGroupId,
   Place,
+  PlaceAccessibility,
   RouteEvaluationResult,
 } from '../types/accesspath'
 import { ProfileIcon } from './SearchOverlay'
 import { PlacesSearch } from './PlacesSearch'
+import { PlaceAccessibilityCard } from './PlaceAccessibilityCard'
 
 interface DirectionsPanelProps {
   campus: CampusId
@@ -36,7 +45,14 @@ interface DirectionsPanelProps {
   needsGroup: NeedsGroupId
   evaluation: RouteEvaluationResult
   routeStatus: string
+  networkError: 'offline' | 'timeout' | 'error' | null
+  isOnline: boolean
+  sessionFallbackRoute?: EvaluatedRoute | null
   checkingDetour: boolean
+  compareValhalla: boolean
+  comparisonRoute?: CandidateRoute
+  comparisonStatus: string
+  onToggleValhalla: () => void
   selectedRouteId: string | null
   collapsed: boolean
   voiceSupported: boolean
@@ -45,7 +61,7 @@ interface DirectionsPanelProps {
   onOpenDrawer: () => void
   onOriginChange: (id: string) => void
   onDestinationChange: (id: string) => void
-  onGooglePlace: (target: 'origin' | 'destination', id: string, name: string, coords: LatLng) => void
+  onGooglePlace: (target: 'origin' | 'destination', id: string, name: string, coords: LatLng, accessibility?: PlaceAccessibility) => void
   onSwap: () => void
   onNeedsGroupChange: (group: NeedsGroupId) => void
   onSelectRoute: (routeId: string) => void
@@ -62,7 +78,14 @@ export function DirectionsPanel({
   needsGroup,
   evaluation,
   routeStatus,
+  networkError,
+  isOnline,
+  sessionFallbackRoute,
   checkingDetour,
+  compareValhalla,
+  comparisonRoute,
+  comparisonStatus,
+  onToggleValhalla,
   selectedRouteId,
   collapsed,
   voiceSupported,
@@ -83,7 +106,8 @@ export function DirectionsPanel({
   const [mobileSheetExpanded, setMobileSheetExpanded] = useState(false)
   const campusPlaces = places.filter((p) => p.campus === campus && !p.id.startsWith('google-'))
   const originName = places.find((place) => place.id === originId)?.name
-  const destinationName = places.find((place) => place.id === destinationId)?.name
+  const destination = places.find((place) => place.id === destinationId)
+  const destinationName = destination?.name
   const selectedRoute: EvaluatedRoute | undefined =
     evaluation.routes.find((r) => r.id === selectedRouteId) ?? evaluation.routes[0]
 
@@ -95,7 +119,7 @@ export function DirectionsPanel({
         ? `Warnings along route: ${route.matchedObstacles
             .map(
               (m) =>
-                `${m.obstacle.title}, rated ${IMPACT_LABELS[m.challenge]}, status ${TRUST_LABELS[m.trustStatus]}`
+                `${m.obstacle.title}${m.obstacle.pathContext ? ` (${PATH_CONTEXT_LABELS[m.obstacle.pathContext]})` : ''}${m.ambiguousPath ? ', affected path uncertain' : ''}, rated ${IMPACT_LABELS[m.challenge]}, status ${TRUST_LABELS[m.trustStatus]}`
             )
             .join('. ')}.`
         : 'No active obstacle reports were found within 15 meters of this route. Accessibility is unverified; absence of reports does not confirm that the route is passable.'
@@ -165,10 +189,10 @@ export function DirectionsPanel({
             <div className="gm-endpoint-inputs flex-grow-1">
               <PlacesSearch label="Enter starting address" selectedName={originName}
                 onClear={() => onOriginChange('')}
-                onSelect={(id, name, coords) => onGooglePlace('origin', id, name, coords)} />
+                onSelect={(id, name, coords, accessibility) => onGooglePlace('origin', id, name, coords, accessibility)} />
               <PlacesSearch label="Enter destination address" selectedName={destinationName}
                 onClear={() => onDestinationChange('')}
-                onSelect={(id, name, coords) => onGooglePlace('destination', id, name, coords)} />
+                onSelect={(id, name, coords, accessibility) => onGooglePlace('destination', id, name, coords, accessibility)} />
             </div>
 
             <button
@@ -218,15 +242,50 @@ export function DirectionsPanel({
             </span>
           </button>
 
-          {/* v2 Step 5 Alerts: ORS Avoidance or No Suitable Route */}
-          {evaluation.noSuitableRoute && evaluation.routes.length > 0 && !checkingDetour && (
-            <div className="alert alert-danger gm-v2-alert mx-3 mt-3 mb-2 py-2 px-3 small" role="alert">
-              <div className="fw-semibold d-flex align-items-center gap-1">
-                <BlockRoundedIcon sx={{ fontSize: 16 }} /> No route without reported blockers
+          {destination && <PlaceAccessibilityCard place={destination} />}
+
+          {/* Network / Offline / API Timeout Status Banner */}
+          {(!isOnline || networkError) && (
+            <div className="alert alert-warning gm-v2-alert mx-3 mt-3 mb-2 py-2 px-3 small" role="alert">
+              <div className="fw-semibold">
+                {!isOnline || networkError === 'offline'
+                  ? 'Offline — routing service unavailable'
+                  : networkError === 'timeout'
+                    ? 'Routing API timed out'
+                    : 'Network or routing service error'}
               </div>
               <div className="mt-1">
-                Every returned candidate has at least one reported impassable obstacle for {activeProfile.label.toLowerCase()}. Showing the candidate with the fewest reported blockers. Review every warning; conditions have not been verified on site.
+                Cannot calculate or refresh routes right now (offline routing is out of scope).
+                {sessionFallbackRoute || selectedRoute
+                  ? ' Text directions loaded earlier in this session remain available below, along with local obstacle reports.'
+                  : ' Local obstacle reports remain visible; reconnect to request new routes.'}
               </div>
+            </div>
+          )}
+
+          {/* v2 Step 5 Alerts: Hard Detour Cap, ORS Avoidance, or No Suitable Route */}
+          {evaluation.noSuitableRoute && evaluation.routes.length > 0 && !checkingDetour && (
+            <div className="alert alert-danger gm-v2-alert mx-3 mt-3 mb-2 py-2 px-3 small" role="alert">
+              {evaluation.routes[0]?.exceedsHardDetourCap &&
+              evaluation.routes[0].impassableConfirmed + evaluation.routes[0].impassableUnverified === 0 ? (
+                <>
+                  <div className="fw-semibold d-flex align-items-center gap-1">
+                    <WarningAmberRoundedIcon sx={{ fontSize: 16 }} /> Only unblocked detour exceeds {MAX_HARD_DETOUR_RATIO}× length cap
+                  </div>
+                  <div className="mt-1">
+                    The unblocked route is {evaluation.routes[0].lengthRatio.toFixed(2)}× the shortest distance and is not auto-recommended. Compare the shorter route with warnings against this long detour below.
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="fw-semibold d-flex align-items-center gap-1">
+                    <BlockRoundedIcon sx={{ fontSize: 16 }} /> No route without reported blockers
+                  </div>
+                  <div className="mt-1">
+                    Each evaluated option has a confirmed or possible blocker for {activeProfile.label.toLowerCase()}. Options with fewer confirmed blockers appear first, followed by those with fewer unverified blockers.
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -240,15 +299,50 @@ export function DirectionsPanel({
 
           {/* Route Cards List */}
           {routeStatus && <p className="px-3 pt-2 small gm-muted" role="status">{routeStatus}</p>}
+          {originId && destinationId && originId !== destinationId && <div className="px-3 py-2 border-bottom">
+            <button type="button" className="btn btn-sm gm-btn-subtle d-inline-flex align-items-center gap-1" aria-pressed={compareValhalla} onClick={onToggleValhalla}>
+              {compareValhalla ? 'Hide Valhalla route' : 'Compare with Valhalla'}
+              <span className="gm-exp-badge">Experimental</span>
+            </button>
+            {compareValhalla && <div className="small mt-1" role="status">
+              {comparisonRoute ? <>
+                <span className="gm-valhalla-key" aria-hidden="true" /> Valhalla (Experimental) · {formatDistance(comparisonRoute.distanceMeters)} · {comparisonRoute.durationMinutes} min
+                {' · '}<a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap</a>
+              </> : comparisonStatus}
+            </div>}
+          </div>}
           {evaluation.routes.length === 0 ? (
-            <div className="p-4 text-center gm-muted small">
-              {!routeStatus && <p className="mb-0">Choose a starting address and a destination to find routes.</p>}
+            <div className="p-3 small">
+              {!routeStatus && <p className="text-center gm-muted mb-0">Choose a starting address and a destination to find routes.</p>}
+              {(!isOnline || networkError) && sessionFallbackRoute && sessionFallbackRoute.steps.length > 0 && (
+                <div className="mt-2 p-3 border rounded bg-body-tertiary">
+                  <div className="fw-semibold mb-1">
+                    Last loaded session directions: {sessionFallbackRoute.name} ({sessionFallbackRoute.durationMinutes} min · {formatDistance(sessionFallbackRoute.distanceMeters)})
+                  </div>
+                  <ol className="gm-steps-list mt-2 mb-0">
+                    {sessionFallbackRoute.steps.map((step, idx) => (
+                      <li key={idx} className="gm-step-row">
+                        <span className="gm-step-num">{idx + 1}</span>
+                        <div>
+                          <div className="small fw-medium">{step.instruction}</div>
+                          <div className="gm-step-dist">{step.distanceText}</div>
+                        </div>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              )}
             </div>
           ) : (
             <div className="gm-route-list" role="radiogroup" aria-label="Evaluated walking routes">
               {evaluation.routes.map((route) => {
                 const isSelected = route.id === selectedRoute?.id
                 const totalBlocked = route.impassableConfirmed + route.impassableUnverified
+                const topRoute = evaluation.routes[0]
+                const downgradedOnlyByUnverified =
+                  route.impassableConfirmed === 0 && route.impassableUnverified > 0
+                const shorterThanTop =
+                  topRoute && route.id !== topRoute.id && route.distanceMeters < topRoute.distanceMeters
 
                 return (
                   <div
@@ -275,7 +369,12 @@ export function DirectionsPanel({
                             </span>
                           )}
                           {route.isFallbackOnly && (
-                            <span className="gm-badge-danger">Least blocked</span>
+                            <span className="gm-badge-danger">Fallback option</span>
+                          )}
+                          {route.matchedObstacles.length === 0 && (
+                            <span className="gm-badge-coldstart">
+                              Unverified accessibility (0 reports)
+                            </span>
                           )}
                         </div>
                         <div className="small gm-muted mt-1">{route.providerLabel}</div>
@@ -299,28 +398,36 @@ export function DirectionsPanel({
                       {route.impassableUnverified > 0 && (
                         <span className="gm-metric-chip danger-soft">
                           <WarningAmberRoundedIcon sx={{ fontSize: 13 }} />
-                          {route.impassableUnverified} Impassable (Unverified)
+                          {route.impassableUnverified} unverified report{route.impassableUnverified === 1 ? '' : 's'}
                         </span>
                       )}
                       {totalBlocked === 0 && (
                         <span className="gm-metric-chip clear">0 Impassable</span>
                       )}
-                      {route.matchedObstacles.length === 0 && (
-                        <span className="gm-metric-chip neutral">Accessibility unverified: no reports</span>
-                      )}
                       <span className={`gm-metric-chip ${route.difficultCount > 0 ? 'warn' : 'neutral'}`}>
                         {route.difficultCount} Difficult
                       </span>
-                      {!route.withinLengthLimit && (
-                        <span className="gm-metric-chip neutral">
-                          {route.lengthRatio.toFixed(1)}× length
+                      {route.exceedsHardDetourCap ? (
+                        <span className="gm-metric-chip danger-soft">
+                          Exceeds {MAX_HARD_DETOUR_RATIO}× detour cap · {route.lengthRatio.toFixed(2)}× length
                         </span>
-                      )}
+                      ) : !route.withinLengthLimit ? (
+                        <span className="gm-metric-chip neutral">
+                          Longer detour · {route.lengthRatio.toFixed(2)}× length
+                        </span>
+                      ) : null}
                     </div>
+
+                    {downgradedOnlyByUnverified && shorterThanTop && (
+                      <div className="gm-unverified-note small mt-2">
+                        Ranked lower only due to <strong>{route.impassableUnverified} unverified report{route.impassableUnverified === 1 ? '' : 's'}</strong> ({formatDistance(topRoute.distanceMeters - route.distanceMeters)} shorter than {topRoute.name} — compare directly before choosing).
+                      </div>
+                    )}
 
                     {/* Expanded details for the active selected route */}
                     {isSelected && (
                       <div className="gm-selected-details mt-3 pt-2">
+                        <p className="small mb-2">{route.explanation}</p>
                         {route.warnings?.map((warning) => <p className="small mb-2" key={warning}>{warning}</p>)}
                         {route.matchedObstacles.length === 0 && (
                           <div className="alert alert-secondary py-2 px-3 small mt-2 mb-2" role="status">
@@ -330,15 +437,17 @@ export function DirectionsPanel({
                         {voiceSupported && (
                           <button
                             type="button"
-                            className="gm-icon-btn-xs"
-                            title="Read route summary aloud"
-                            aria-label="Read route summary aloud"
+                            className="btn btn-sm gm-btn-subtle d-inline-flex align-items-center gap-1"
+                            title="Read route summary aloud (Experimental)"
+                            aria-label="Read route summary aloud (Experimental)"
                             onClick={(e) => {
                               e.stopPropagation()
                               handleSpeakRouteSummary(route)
                             }}
                           >
                             <VolumeUpRoundedIcon sx={{ fontSize: 16 }} />
+                            <span>Read summary</span>
+                            <span className="gm-exp-badge">Experimental</span>
                           </button>
                         )}
 
@@ -363,6 +472,8 @@ export function DirectionsPanel({
                                   <span className="flex-grow-1 text-start text-truncate">
                                     <strong>{match.obstacle.title}</strong>
                                     <span className="d-block small gm-muted">
+                                      {match.obstacle.pathContext && `${PATH_CONTEXT_LABELS[match.obstacle.pathContext]} · `}
+                                      {match.ambiguousPath && 'Affected path uncertain · '}
                                       {IMPACT_LABELS[match.challenge]} · {TRUST_LABELS[match.trustStatus]} ·{' '}
                                       {match.distinctReporters} report{match.distinctReporters === 1 ? '' : 's'}
                                     </span>
@@ -386,7 +497,7 @@ export function DirectionsPanel({
                             }}
                           >
                             <NavigationRoundedIcon sx={{ fontSize: 17 }} />
-                            Start / Voice Preview
+                            Start / Voice (Exp.)
                           </button>
                           <button
                             type="button"

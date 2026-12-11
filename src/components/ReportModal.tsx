@@ -6,11 +6,12 @@ import AddLocationAltRoundedIcon from '@mui/icons-material/AddLocationAltRounded
 import AddAPhotoRoundedIcon from '@mui/icons-material/AddAPhotoRounded'
 import MergeTypeRoundedIcon from '@mui/icons-material/MergeTypeRounded'
 import DeleteOutlineRoundedIcon from '@mui/icons-material/DeleteOutlineRounded'
-import { CAMPUSES, NEEDS_PROFILES, OBSTACLE_CATEGORIES, OBSTACLE_TAGS } from '../data/campuses'
+import { CAMPUSES, NEEDS_PROFILES, OBSTACLE_CATEGORIES, OBSTACLE_TAGS, PATH_CONTEXTS } from '../data/campuses'
 import {
   findDuplicateObstacle,
   generateAiDraftDescription,
   IMPACT_LABELS,
+  PATH_CONTEXT_LABELS,
   TAG_LABELS,
 } from '../engine/routeEvaluator'
 import type {
@@ -23,6 +24,7 @@ import type {
   ObstacleCategory,
   ObstacleDuration,
   ObstacleTag,
+  PathContext,
 } from '../types/accesspath'
 import { ProfileIcon } from './SearchOverlay'
 
@@ -77,6 +79,7 @@ export function ReportModal({
   const [locationName, setLocationName] = useState(initialLocationName)
   const [type, setType] = useState<ObstacleCategory>('Stairs without ramp')
   const [duration, setDuration] = useState<ObstacleDuration>('temporary')
+  const [pathContext, setPathContext] = useState<PathContext | ''>('')
   const [impacts, setImpacts] = useState<Record<NeedsGroupId, ImpactLevel>>(
     DEFAULT_IMPACTS_BY_TYPE['Stairs without ramp']
   )
@@ -95,7 +98,6 @@ export function ReportModal({
   const matchKey = JSON.stringify([campus, lat, lng, type])
   useEffect(() => {
     if (!open) return
-    setImpactReviewed(false)
     const controller = new AbortController()
     const query = new URLSearchParams({ near: '1', campus, lat: String(lat), lng: String(lng), type })
     void fetch(`/api/obstacles?${query}`, { signal: controller.signal }).then(async (response) => {
@@ -109,7 +111,7 @@ export function ReportModal({
   const duplicateMatch = useMemo(() => {
     if (separateKey === matchKey) return null
     const nearby = serverMatches?.key === matchKey ? serverMatches.obstacles
-      : existingObstacles.filter((obstacle) => obstacle.campus === campus && !obstacle.archived
+      : existingObstacles.filter((obstacle) => obstacle.campus === campus
         && Date.parse(obstacle.reports[0]?.timestamp) >= nearbyCutoff)
     return findDuplicateObstacle(
       initialCoords,
@@ -146,6 +148,7 @@ export function ReportModal({
       type,
       locationName: locationName || CAMPUSES[campus].name,
       duration,
+      pathContext: pathContext || undefined,
       impacts,
       tags,
     })
@@ -153,7 +156,7 @@ export function ReportModal({
     setDraftPending(true)
     setAiStatus('Drafting…')
     try {
-      const facts = JSON.stringify({ type, duration, impacts, tags })
+      const facts = JSON.stringify({ type, duration, pathContext: pathContext || undefined, impacts, tags })
       const response = await fetch('/api/ai/draft', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -197,11 +200,19 @@ export function ReportModal({
       coords: initialCoords,
       type,
       duration,
+      pathContext: pathContext || undefined,
       tags,
       impacts,
       description:
         description.trim() ||
-        generateAiDraftDescription({ type, locationName: cleanLocation, duration, impacts, tags }),
+        generateAiDraftDescription({
+          type,
+          locationName: cleanLocation,
+          duration,
+          pathContext: pathContext || undefined,
+          impacts,
+          tags,
+        }),
       photo,
       reporterGroup: needsGroup,
     }
@@ -238,7 +249,7 @@ export function ReportModal({
           {/* Location + Map Picker */}
           <div className="mb-3">
             <label className="form-label small fw-semibold mb-1" htmlFor="rep-location">
-              Location &amp; coordinates
+              Location, path or entrance
             </label>
             <div className="input-group input-group-sm">
               <input
@@ -249,7 +260,7 @@ export function ReportModal({
                 required
                 value={locationName}
                 onChange={(e) => setLocationName(e.target.value)}
-                placeholder="e.g. Soi Ramkhamhaeng 24 footpath"
+                placeholder="Identify the path, side, floor or entrance"
               />
               <button
                 type="button"
@@ -298,6 +309,34 @@ export function ReportModal({
                 <option value="temporary">Temporary (e.g. stall, repair)</option>
                 <option value="permanent">Permanent (e.g. stairs, curb)</option>
               </select>
+            </div>
+            <div className="col-12">
+              <div className="form-text small gm-muted mt-0">
+                Single new reports from standard users default to <strong>Temporary</strong> (with expiry). <strong>Permanent</strong> status requires admin approval or confirmation by ≥ 2 distinct reporters.
+              </div>
+            </div>
+          </div>
+
+          {/* Optional Path / Level Context (helps disambiguate parallel or multi-level 2D paths) */}
+          <div className="mb-3">
+            <label className="form-label small fw-semibold mb-1" htmlFor="rep-path-context">
+              Path / level context (optional)
+            </label>
+            <select
+              id="rep-path-context"
+              className="form-select form-select-sm"
+              value={pathContext}
+              onChange={(e) => setPathContext(e.target.value as PathContext | '')}
+            >
+              <option value="">Not specified</option>
+              {PATH_CONTEXTS.map((ctx) => (
+                <option key={ctx} value={ctx}>
+                  {PATH_CONTEXT_LABELS[ctx]}
+                </option>
+              ))}
+            </select>
+            <div className="form-text small gm-muted">
+              Helps pedestrians distinguish parallel stairs vs. ramps or footbridges vs. ground sidewalks where 2D routes overlap.
             </div>
           </div>
 
@@ -426,6 +465,7 @@ export function ReportModal({
               >
                 <AutoAwesomeRoundedIcon sx={{ fontSize: 15 }} />
                 AI Draft Description
+                <span className="gm-exp-badge">Experimental</span>
               </button>
             </div>
             <textarea
@@ -479,7 +519,7 @@ export function ReportModal({
               Keep separate
             </button>}
             <button type="submit" className="btn btn-primary btn-sm rounded-pill px-4 fw-semibold">
-              {duplicateMatch ? 'Add to existing report' : 'Submit obstacle report'}
+              {duplicateMatch?.obstacle.archived ? 'Reopen and report again' : duplicateMatch ? 'Add to existing report' : 'Submit obstacle report'}
             </button>
           </div>
         </form>

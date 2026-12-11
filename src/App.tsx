@@ -103,6 +103,7 @@ export default function App() {
   const [showObstacles, setShowObstacles] = useState<boolean>(true)
 
   const [directionsOpen, setDirectionsOpen] = useState<boolean>(false)
+  const [compareValhalla, setCompareValhalla] = useState(false)
   const [panelCollapsed, setPanelCollapsed] = useState<boolean>(false)
   const [selectedRouteId, setSelectedRouteId] = useState<string | null>(null)
 
@@ -131,6 +132,20 @@ export default function App() {
     tab: 'menu',
   })
   const [toast, setToast] = useState<string | null>(null)
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine
+  )
+
+  useEffect(() => {
+    const handleOnline = () => setIsOnline(true)
+    const handleOffline = () => setIsOnline(false)
+    window.addEventListener('online', handleOnline)
+    window.addEventListener('offline', handleOffline)
+    return () => {
+      window.removeEventListener('online', handleOnline)
+      window.removeEventListener('offline', handleOffline)
+    }
+  }, [])
 
   const voice = useVoiceGuidance()
   const speakGpsUpdate = useEffectEvent((text: string) => voice.speak(text))
@@ -163,6 +178,9 @@ export default function App() {
   const origin = rerouteOrigin ?? routePlaces.find((place) => place.id === originId)
   const destination = routePlaces.find((place) => place.id === destinationId)
   const baseRoutes = useLiveRoutes(directionsOpen || navigating, origin, destination, needsGroup)
+  const comparison = useLiveRoutes(directionsOpen && !navigating && compareValhalla,
+    origin, destination, needsGroup, undefined, true)
+  const comparisonRoute = comparison.routes[0]
   const baseline = useMemo(
     () => evaluateAndRankRoutes(baseRoutes.routes, obstacles, needsGroup, false),
     [baseRoutes.routes, obstacles, needsGroup],
@@ -179,6 +197,14 @@ export default function App() {
     () => evaluateAndRankRoutes(candidates, obstacles, needsGroup, true),
     [candidates, obstacles, needsGroup]
   )
+  const sessionFallbackEvaluation = useMemo(
+    () =>
+      baseRoutes.lastGoodRoutes.length > 0
+        ? evaluateAndRankRoutes(baseRoutes.lastGoodRoutes, obstacles, needsGroup, false)
+        : null,
+    [baseRoutes.lastGoodRoutes, obstacles, needsGroup]
+  )
+  const sessionFallbackRoute = sessionFallbackEvaluation?.routes[0] ?? null
 
   // Keep selectedRouteId valid and default to highest-ranked route
   const effectiveRouteId = useMemo(() => {
@@ -195,7 +221,8 @@ export default function App() {
 
   // Filtered obstacles for map display (when category chip is active)
   const visibleObstacles = useMemo(() => {
-    return obstacles.filter((obs) => computeTrust(obs, needsGroup).status !== 'removed'
+    return obstacles.filter((obs) => !obs.id.startsWith('test-algorithm-')
+      && computeTrust(obs, needsGroup).status !== 'removed'
       && (activeCategoryFilter === 'all' || obs.type === activeCategoryFilter))
   }, [obstacles, activeCategoryFilter, needsGroup])
 
@@ -440,7 +467,7 @@ export default function App() {
     const existingDup = findDuplicateObstacle(
       coords,
       'Sidewalk obstruction / vendor',
-      obstacles.filter((o) => o.campus === campus)
+      obstacles.filter((o) => o.campus === campus && !o.archived)
     )
 
     const newReportEntry = {
@@ -464,7 +491,7 @@ export default function App() {
         obs.id === existingDup.obstacle.id
           ? {
               ...obs,
-              stillThereCount: obs.stillThereCount + 1,
+
               reports: [newReportEntry, ...obs.reports],
               updatedAt: new Date().toISOString(),
             }
@@ -481,7 +508,7 @@ export default function App() {
         duration: 'temporary',
         tags: [],
         reports: [newReportEntry],
-        stillThereCount: 1,
+        stillThereCount: 0,
         clearedCount: 0,
         clearedByGroups: [],
         adminVerified: false,
@@ -523,6 +550,7 @@ export default function App() {
   function handleSubmitNewObstacle(sub: NewObstacleSubmission) {
     const reporter = requireAccount()
     if (!reporter) return
+    const effectiveDuration = reporter.role === 'admin' ? sub.duration : 'temporary'
     const newObstacle: Obstacle = {
       id: `obs-${crypto.randomUUID()}`,
       campus: sub.campus,
@@ -530,7 +558,8 @@ export default function App() {
       locationName: sub.locationName,
       coords: sub.coords,
       type: sub.type,
-      duration: sub.duration,
+      duration: effectiveDuration,
+      ...(sub.pathContext ? { pathContext: sub.pathContext } : {}),
       tags: sub.tags,
       adminVerified: false,
       stillThereCount: 0,
@@ -555,8 +584,12 @@ export default function App() {
     setReportOpen(false)
     setSelectedObstacleId(newObstacle.id)
     setSelectedRouteId(null)
+    const durationNote =
+      sub.duration === 'permanent' && effectiveDuration === 'temporary'
+        ? ' Stored as temporary until confirmed by admin or ≥ 2 reporters.'
+        : ''
     showToast(
-      `Obstacle reported (${IMPACT_LABELS[sub.impacts[needsGroup]]} for ${needsGroup}). Routes re-evaluated.`
+      `Obstacle reported (${IMPACT_LABELS[sub.impacts[needsGroup]]} for ${needsGroup}).${durationNote} Routes re-evaluated.`
     )
   }
 
@@ -568,25 +601,36 @@ export default function App() {
       (prev.some(({ id }) => id === targetId) ? prev : [target, ...prev]).map((obs) => {
         if (obs.id !== targetId) return obs
         const mergedTags = Array.from(new Set([...obs.tags, ...sub.tags]))
+        const updatedReports = [
+          {
+            id: `rep-${crypto.randomUUID()}`,
+            reporterId: reporter.id,
+            reporterName: reporter.name,
+            reporterGroup: sub.reporterGroup,
+            timestamp: new Date().toISOString(),
+            impacts: sub.impacts,
+            description: sub.description,
+            photo: sub.photo,
+          },
+          ...obs.reports,
+        ]
+        const distinctReporterCount = new Set(
+          updatedReports.filter((r) => !r.inactive).map((r) => r.reporterId)
+        ).size
+        const nextDuration =
+          sub.duration === 'permanent' && (reporter.role === 'admin' || distinctReporterCount >= 2)
+            ? 'permanent'
+            : obs.duration
         return {
           ...obs,
+          duration: nextDuration,
+          ...(sub.pathContext ? { pathContext: sub.pathContext } : {}),
+          reopenFrom: target.archived ? target.updatedAt : undefined,
           tags: mergedTags,
           expired: false,
-          stillThereCount: obs.stillThereCount + 1,
+
           updatedAt: new Date().toISOString(),
-          reports: [
-            {
-              id: `rep-${crypto.randomUUID()}`,
-              reporterId: reporter.id,
-              reporterName: reporter.name,
-              reporterGroup: sub.reporterGroup,
-              timestamp: new Date().toISOString(),
-              impacts: sub.impacts,
-              description: sub.description,
-              photo: sub.photo,
-            },
-            ...obs.reports,
-          ],
+          reports: updatedReports,
         }
       })
     )
@@ -602,6 +646,7 @@ export default function App() {
     <div
       className={`gm-app-root theme-${theme}`}
       data-sidebar-open={sidebarVisibleDesktop ? 'true' : 'false'}
+      data-screen={navigating ? 'navigation' : directionsOpen ? 'directions' : 'map'}
     >
       <a className="visually-hidden-focusable gm-skip-link" href="#main-interactive-ui">
         Skip to route planner
@@ -616,6 +661,7 @@ export default function App() {
         obstacles={visibleObstacles}
         needsGroup={needsGroup}
         routes={evaluation.routes}
+        comparisonPath={comparisonRoute?.polyline}
         selectedRouteId={effectiveRouteId}
         selectedObstacleId={selectedObstacleId}
         activePlaceId={selectedPlace?.id ?? null}
@@ -640,6 +686,13 @@ export default function App() {
         onOpenReportAt={(coords, label) => handleOpenReport(coords, label)}
         onSwitchCampus={handleSwitchCampus}
       />
+
+      {/* Top-level Offline Network Status Banner */}
+      {!isOnline && (
+        <div className="gm-network-banner shadow-sm" role="alert">
+          Offline — live routing &amp; syncing paused. Loaded session directions and local reports remain available.
+        </div>
+      )}
 
       {/* Floating Search Bar, Chips, and Top-Right Utility Controls */}
       <div id="main-interactive-ui">
@@ -677,7 +730,14 @@ export default function App() {
             needsGroup={needsGroup}
             evaluation={evaluation}
             routeStatus={avoidance.loading ? 'Looking for a detour…' : baseRoutes.status}
+            networkError={baseRoutes.networkError}
+            isOnline={isOnline}
+            sessionFallbackRoute={sessionFallbackRoute}
             checkingDetour={avoidance.loading}
+            compareValhalla={compareValhalla}
+            comparisonRoute={comparisonRoute}
+            comparisonStatus={comparison.status}
+            onToggleValhalla={() => setCompareValhalla((value) => !value)}
             selectedRouteId={effectiveRouteId}
             collapsed={panelCollapsed}
             voiceSupported={voice.supported}
@@ -697,11 +757,11 @@ export default function App() {
               setDestinationId(id)
               setSelectedRouteId(null)
             }}
-            onGooglePlace={(target, placeId, name, coords) => {
+            onGooglePlace={(target, placeId, name, coords, accessibility) => {
               setRerouteOrigin(null)
               const id = `google-${campus}-${placeId}`
               setGooglePlaces((places) => [...places.filter((place) => place.id !== id),
-                { id, name, shortName: name, subtitle: '', campus, coords, category: 'landmark' }])
+                { id, name, shortName: name, subtitle: '', campus, coords, category: 'landmark', accessibility }])
               if (target === 'origin') setOriginId(id)
               else setDestinationId(id)
               setSelectedRouteId(null)
@@ -727,6 +787,7 @@ export default function App() {
             stepIndex={navStepIndex}
             voiceEnabled={voice.enabled}
             voiceSupported={voice.supported}
+            isOnline={isOnline}
             gpsStatus={gpsStatus}
             isDeviated={isDeviated}
             activePromptObstacleId={navPromptObstacleId}
@@ -767,7 +828,7 @@ export default function App() {
 
       {/* Report Obstacle Modal (v2 + AI Draft + 20m Duplicate Detection) */}
       <ReportModal
-        key={`${reportCoords[0]}-${reportCoords[1]}-${reportOpen}`}
+        key={`${campus}-${reportCoords[0]}-${reportCoords[1]}-${reportOpen}`}
         open={reportOpen}
         campus={campus}
         needsGroup={needsGroup}

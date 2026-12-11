@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import type { LatLng } from '../types/accesspath'
+import type { LatLng, PlaceAccessibility } from '../types/accesspath'
 
 type Suggestion = { id: string; name: string }
 
@@ -8,7 +8,7 @@ export function PlacesSearch({ label, selectedName, onClear, onSelect }: {
   label: string
   selectedName?: string
   onClear: () => void
-  onSelect: (id: string, name: string, coords: LatLng) => void
+  onSelect: (id: string, name: string, coords: LatLng, accessibility?: PlaceAccessibility) => void
 }) {
   const inputId = useId()
   const suggestionsId = `${inputId}-suggestions`
@@ -58,13 +58,13 @@ export function PlacesSearch({ label, selectedName, onClear, onSelect }: {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'select', id: place.id, session }), signal: controller.signal,
       })
-      const data = await response.json() as { coords?: LatLng }
+      const data = await response.json() as { coords?: LatLng; accessibility?: PlaceAccessibility }
       if (!response.ok || !data.coords) throw new Error()
       if (controller.signal.aborted) return
       setDraft('')
       setSession('')
       setFocused(false)
-      onSelect(place.id, place.name, data.coords)
+      onSelect(place.id, place.name, data.coords, data.accessibility)
     } catch {
       if (!controller.signal.aborted) setSelectionError('Could not locate that address. Choose another result.')
     } finally {

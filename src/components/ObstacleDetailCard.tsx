@@ -1,3 +1,4 @@
+import { currentVotes } from '../engine/impactPolicy'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import VerifiedRoundedIcon from '@mui/icons-material/VerifiedRounded'
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
@@ -16,6 +17,7 @@ import {
   computeChallenge,
   computeTrust,
   IMPACT_LABELS,
+  PATH_CONTEXT_LABELS,
   TAG_LABELS,
   TRUST_LABELS,
 } from '../engine/routeEvaluator'
@@ -100,8 +102,9 @@ export function ObstacleDetailCard({
 
   function speakObstacle() {
     if (!obstacle) return
+    const contextText = obstacle.pathContext ? ` Path context: ${PATH_CONTEXT_LABELS[obstacle.pathContext]}.` : ''
     onSpeakText(
-      `Obstacle: ${obstacle.title} at ${obstacle.locationName}. Type: ${obstacle.type}, ${obstacle.duration}. Impact for your profile: ${IMPACT_LABELS[activeChallenge]}. Verification status: ${TRUST_LABELS[trust.status]}, based on ${trust.distinctReporters} reporter${trust.distinctReporters === 1 ? '' : 's'}.`
+      `Obstacle: ${obstacle.title} at ${obstacle.locationName}.${contextText} Type: ${obstacle.type}, ${obstacle.duration}. Impact for your profile: ${IMPACT_LABELS[activeChallenge]}. Verification status: ${TRUST_LABELS[trust.status]}, based on ${trust.distinctReporters} reporter${trust.distinctReporters === 1 ? '' : 's'}.`
     )
   }
 
@@ -147,13 +150,18 @@ export function ObstacleDetailCard({
         <div className="d-flex flex-wrap gap-1 mb-3">
           <span className={`gm-trust-pill status-${trust.status}`}>
             {trust.status === 'confirmed' && <VerifiedRoundedIcon sx={{ fontSize: 14 }} />}
-            {TRUST_LABELS[trust.status]}
+            Obstacle status: {TRUST_LABELS[trust.status]}
           </span>
           <span className="gm-meta-pill">
             <ScheduleRoundedIcon sx={{ fontSize: 13 }} />
             {obstacle.duration === 'permanent' ? 'Permanent' : 'Temporary'}
           </span>
           <span className="gm-meta-pill">{obstacle.type}</span>
+          {obstacle.pathContext && (
+            <span className="gm-meta-pill">
+              Path: {PATH_CONTEXT_LABELS[obstacle.pathContext]}
+            </span>
+          )}
           <span className="gm-meta-pill">
             {trust.distinctReporters} reporter{trust.distinctReporters === 1 ? '' : 's'}
           </span>
@@ -173,18 +181,21 @@ export function ObstacleDetailCard({
         {/* Priority 1: Challenge pts matrix per needs group */}
         <div className="gm-section-box mb-3">
           <div className="gm-mini-heading mb-2">
-            Priority 1 · Challenge level by group (Median)
+            Reported impact by group
           </div>
           <div className="row g-2">
             {NEEDS_PROFILES.map((profile) => {
               const level = computeChallenge(obstacle, profile.id)
+              const votes = currentVotes(obstacle.reports, profile.id)
+              const conflicting = new Set(votes.map(vote => vote.impacts[profile.id])).size > 1
               const isCurrent = profile.id === needsGroup
               return (
                 <div className="col-4" key={profile.id}>
                   <div className={`gm-impact-cell level-${level} ${isCurrent ? 'current' : ''}`}>
                     <ProfileIcon group={profile.id} size={17} />
                     <div className="gm-impact-group">{profile.shortLabel}</div>
-                    <div className="gm-impact-val">{IMPACT_LABELS[level]}</div>
+                    <div className="gm-impact-val">{votes.length ? IMPACT_LABELS[level] : "Unknown"}</div>
+                    {conflicting && <small>Conflicting reports</small>}
                   </div>
                 </div>
               )

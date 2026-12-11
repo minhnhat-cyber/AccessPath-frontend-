@@ -3,6 +3,7 @@ import type {
   NeedsProfile,
   ObstacleCategory,
   ObstacleTag,
+  PathContext,
   Place,
 } from '../types/accesspath'
 
@@ -23,7 +24,7 @@ export const NEEDS_PROFILES: NeedsProfile[] = [
     id: 'mobility',
     label: 'Limited mobility',
     shortLabel: 'Mobility',
-    description: 'Avoids steep steps, uneven surfaces, and long detours (> 1.5× shortest).',
+    description: 'Prioritizes reported barriers and flags longer detours.',
   },
 ]
 
@@ -65,6 +66,15 @@ export const OBSTACLE_TAGS: ObstacleTag[] = [
   'uneven_surface',
   'narrow_sidewalk',
   'construction',
+]
+
+export const PATH_CONTEXTS: PathContext[] = [
+  'ground_sidewalk',
+  'stairs',
+  'ramp',
+  'overpass_bridge',
+  'indoor_upper_floor',
+  'crossing',
 ]
 
 export const PLACES: Place[] = [

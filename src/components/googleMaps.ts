@@ -13,7 +13,11 @@ export type MapInstance = {
 }
 export type MapsApi = {
   Map: new (container: HTMLElement, options: { center: Point; zoom: number }) => MapInstance
-  Polyline: new (options: { map: MapInstance; path: Point[]; strokeColor: string; strokeWeight: number; zIndex?: number }) => Overlay
+  Polyline: new (options: {
+    map: MapInstance; path: Point[]; strokeColor: string; strokeWeight: number; zIndex?: number;
+    strokeOpacity?: number; clickable?: boolean;
+    icons?: { icon: { path: string; strokeColor: string; strokeOpacity: number; scale: number }; offset: string; repeat: string }[];
+  }) => Overlay
   Marker: new (options: { map: MapInstance; position: Point; title: string; label?: string; zIndex?: number; icon?: MarkerIcon }) => Overlay
 }
 let mapsPromise: Promise<MapsApi> | undefined

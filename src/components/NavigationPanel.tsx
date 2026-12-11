@@ -16,7 +16,7 @@ import ThumbUpAltOutlinedIcon from '@mui/icons-material/ThumbUpAltOutlined'
 import CheckRoundedIcon from '@mui/icons-material/CheckRounded'
 import HelpOutlineRoundedIcon from '@mui/icons-material/HelpOutlineRounded'
 import ArrowForwardRoundedIcon from '@mui/icons-material/ArrowForwardRounded'
-import { formatDistance, IMPACT_LABELS, TRUST_LABELS } from '../engine/routeEvaluator'
+import { formatDistance, IMPACT_LABELS, PATH_CONTEXT_LABELS, TRUST_LABELS } from '../engine/routeEvaluator'
 import type { EvaluatedRoute, RouteStep } from '../types/accesspath'
 
 interface NavigationPanelProps {
@@ -24,6 +24,7 @@ interface NavigationPanelProps {
   stepIndex: number
   voiceEnabled: boolean
   voiceSupported: boolean
+  isOnline: boolean
   gpsStatus: string
   isDeviated: boolean
   activePromptObstacleId: string | null
@@ -61,6 +62,7 @@ export function NavigationPanel({
   stepIndex,
   voiceEnabled,
   voiceSupported,
+  isOnline,
   gpsStatus,
   isDeviated,
   activePromptObstacleId,
@@ -122,12 +124,18 @@ export function NavigationPanel({
             >
               {voiceEnabled ? <VolumeUpRoundedIcon sx={{ fontSize: 16 }} /> : <VolumeOffRoundedIcon sx={{ fontSize: 16 }} />}
               {voiceEnabled ? 'Voice On' : 'Muted'}
+              <span className="gm-exp-badge on-dark">Experimental</span>
             </button>
           </div>
           <span className="small opacity-75">
             {route.durationMinutes} min · {formatDistance(route.distanceMeters)}
           </span>
         </div>
+        {!isOnline && (
+          <div className="small mt-2 pt-2 border-top border-light border-opacity-25" role="status">
+            Offline — keeping loaded step-by-step text directions from this session (recalculation requires a connection).
+          </div>
+        )}
       </div>
 
       {/* Route Deviation Detection Alert (v2: > 40m for 3 consecutive readings) */}
@@ -162,6 +170,7 @@ export function NavigationPanel({
                 Near obstacle: {promptObstacle.obstacle.title}
               </div>
               <div className="small gm-muted">
+                {promptObstacle.obstacle.pathContext && `${PATH_CONTEXT_LABELS[promptObstacle.obstacle.pathContext]} · `}
                 {IMPACT_LABELS[promptObstacle.challenge]} · {TRUST_LABELS[promptObstacle.trustStatus]}. Is it still there?
               </div>
               <div className="d-flex gap-1 mt-2 flex-wrap">

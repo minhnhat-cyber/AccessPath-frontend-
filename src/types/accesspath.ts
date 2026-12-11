@@ -6,6 +6,14 @@ export type TrustStatus = 'confirmed' | 'unverified' | 'needs_recheck' | 'remove
 
 export type ObstacleDuration = 'permanent' | 'temporary'
 
+export type PathContext =
+  | 'ground_sidewalk'
+  | 'stairs'
+  | 'ramp'
+  | 'overpass_bridge'
+  | 'indoor_upper_floor'
+  | 'crossing'
+
 export type CampusId = 'huamak' | 'suvarnabhumi'
 
 export type LatLng = [number, number]
@@ -45,6 +53,13 @@ export interface CampusConfig {
   zoom: number
 }
 
+export interface PlaceAccessibility {
+  wheelchairAccessibleEntrance: boolean | null
+  wheelchairAccessibleParking: boolean | null
+  wheelchairAccessibleRestroom: boolean | null
+  wheelchairAccessibleSeating: boolean | null
+}
+
 export interface Place {
   id: string
   name: string
@@ -53,9 +68,11 @@ export interface Place {
   campus: CampusId
   coords: LatLng
   category: 'campus' | 'transit' | 'sports' | 'landmark'
+  accessibility?: PlaceAccessibility
 }
 
 export interface ObstacleReportEntry {
+  inactive?: boolean
   id: string
   reporterId: string
   reporterName: string
@@ -76,6 +93,7 @@ export interface Obstacle {
   coords: LatLng
   type: ObstacleCategory
   duration: ObstacleDuration
+  pathContext?: PathContext
   tags: ObstacleTag[]
   reports: ObstacleReportEntry[]
   stillThereCount: number
@@ -84,6 +102,7 @@ export interface Obstacle {
   adminVerified: boolean
   localConfirmation?: 'still_there' | 'cleared'
   expired?: boolean
+  reopenFrom?: string
   archived?: boolean
   updatedAt: string
 }
@@ -101,7 +120,7 @@ export interface CandidateRoute {
   originId: string
   destinationId: string
   name: string
-  provider: 'google_baseline' | 'ors_wheelchair' | 'ors_avoid'
+  provider: 'google_baseline' | 'ors_wheelchair' | 'ors_avoid' | 'valhalla'
   providerLabel: string
   distanceMeters: number
   durationMinutes: number
@@ -111,6 +130,7 @@ export interface CandidateRoute {
 }
 
 export interface MatchedObstacle {
+  ambiguousPath: boolean
   obstacle: Obstacle
   challenge: ImpactLevel
   trustStatus: TrustStatus
@@ -127,6 +147,7 @@ export interface EvaluatedRoute extends CandidateRoute {
   impassableUnverified: number
   difficultCount: number
   withinLengthLimit: boolean
+  exceedsHardDetourCap: boolean
   lengthRatio: number
   rank: number
   isRecommended: boolean
@@ -149,6 +170,7 @@ export interface NewObstacleSubmission {
   coords: LatLng
   type: ObstacleCategory
   duration: ObstacleDuration
+  pathContext?: PathContext
   tags: ObstacleTag[]
   impacts: Record<NeedsGroupId, ImpactLevel>
   description: string

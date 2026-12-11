@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import L from 'leaflet'
 import AddRoundedIcon from '@mui/icons-material/AddRounded'
 import RemoveRoundedIcon from '@mui/icons-material/RemoveRounded'
@@ -9,7 +9,10 @@ import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
 import PlaceRoundedIcon from '@mui/icons-material/PlaceRounded'
 import AddLocationAltRoundedIcon from '@mui/icons-material/AddLocationAltRounded'
 import { CAMPUSES } from '../data/campuses'
+import { sanitizeLeafletMapData } from '../engine/mapCompliance'
 import { computeChallenge, computeTrust } from '../engine/routeEvaluator'
+import { useOsmAccessibility } from '../hooks/useOsmAccessibility'
+import { OsmLayerControl } from './OsmLayerControl'
 import type {
   CampusId,
   EvaluatedRoute,
@@ -30,6 +33,7 @@ export interface MapCanvasProps {
   obstacles: Obstacle[]
   needsGroup: NeedsGroupId
   routes: EvaluatedRoute[]
+  comparisonPath?: LatLng[]
   selectedRouteId: string | null
   selectedObstacleId: string | null
   activePlaceId: string | null
@@ -116,6 +120,17 @@ export function MapCanvas({
 
   const [layersPopoverOpen, setLayersPopoverOpen] = useState(false)
   const [showLandmarks, setShowLandmarks] = useState(true)
+  const osm = useOsmAccessibility(campus)
+  const selectOsm = useEffectEvent(osm.select)
+
+  // Hard Google Maps Platform ToS guard: never render Google-sourced routes or places on Leaflet
+  const compliant = useMemo(
+    () => sanitizeLeafletMapData({ routes, places, selectedRouteId }),
+    [routes, places, selectedRouteId]
+  )
+  const safeRoutes = compliant.routes
+  const safePlaces = compliant.places
+  const safeSelectedRouteId = compliant.selectedRouteId
 
   const pickModeRef = useRef(pickLocationMode)
   const onPickRef = useRef(onPickCoords)
@@ -173,6 +188,21 @@ export function MapCanvas({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !osm.features) return
+    const group = L.layerGroup().addTo(map)
+    for (const feature of osm.features) {
+      L.marker(feature.coords, {
+        title: `OpenStreetMap: ${feature.name}`,
+        icon: L.divIcon({ className: 'gm-osm-marker', html: '<span aria-hidden="true">O</span>', iconSize: [22, 22], iconAnchor: [11, 11] }),
+      }).addTo(group).on('click', () => selectOsm(feature))
+      if (feature.geometry) L.polyline(feature.geometry, { color: '#9333ea', weight: 4, opacity: 0.7 })
+        .addTo(group).on('click', () => selectOsm(feature))
+    }
+    return () => { group.remove() }
+  }, [osm.features])
+
   // Update tile layer when mapLayer changes
   useEffect(() => {
     const map = mapRef.current
@@ -203,7 +233,7 @@ export function MapCanvas({
     group.clearLayers()
     if (!showLandmarks) return
 
-    const campusPlaces = places.filter((p) => p.campus === campus)
+    const campusPlaces = safePlaces.filter((p) => p.campus === campus)
     for (const place of campusPlaces) {
       const isSelected = place.id === activePlaceId
       const html = `
@@ -222,26 +252,26 @@ export function MapCanvas({
       marker.on('click', () => onSelectPlace(place))
       marker.addTo(group)
     }
-  }, [places, campus, activePlaceId, showLandmarks, onSelectPlace])
+  }, [safePlaces, campus, activePlaceId, showLandmarks, onSelectPlace])
 
-  // Render candidate & selected routes + Google Maps-style floating callout pills
+  // Render candidate & selected routes + Google Maps-style floating callout pills (non-Google routes only)
   useEffect(() => {
     const map = mapRef.current
     const group = routesLayerRef.current
     if (!map || !group) return
     group.clearLayers()
 
-    if (!directionsOpen || routes.length === 0) return
+    if (!directionsOpen || safeRoutes.length === 0) return
 
     // Draw unselected routes first, selected route on top
-    const ordered = [...routes].sort((a, b) =>
-      a.id === selectedRouteId ? 1 : b.id === selectedRouteId ? -1 : 0
+    const ordered = [...safeRoutes].sort((a, b) =>
+      a.id === safeSelectedRouteId ? 1 : b.id === safeSelectedRouteId ? -1 : 0
     )
 
     const allPoints: LatLng[] = []
 
     for (const route of ordered) {
-      const isSelected = route.id === selectedRouteId
+      const isSelected = route.id === safeSelectedRouteId
       const totalBlocked = route.impassableConfirmed + route.impassableUnverified
       route.polyline.forEach((pt) => allPoints.push(pt))
 
@@ -298,7 +328,7 @@ export function MapCanvas({
       const midpoint = getMidpoint(route.polyline)
       const statusText =
         totalBlocked > 0
-          ? `${totalBlocked} blocked${route.impassableConfirmed > 0 ? ' (Confirmed)' : ' (Unverified)'}`
+          ? `${route.impassableConfirmed} confirmed · ${route.impassableUnverified} possible blockers`
           : route.difficultCount > 0
             ? `${route.difficultCount} difficult · 0 blocked`
             : '0 obstacles reported'
@@ -334,8 +364,8 @@ export function MapCanvas({
       calloutMarker.addTo(group)
     }
 
-    // Origin & Destination Google Maps-style endpoints for the selected route
-    const activeRoute = routes.find((r) => r.id === selectedRouteId) ?? routes[0]
+    // Origin & Destination endpoints for the selected compliant route
+    const activeRoute = safeRoutes.find((r) => r.id === safeSelectedRouteId) ?? safeRoutes[0]
     if (activeRoute && activeRoute.polyline.length >= 2) {
       const originPt = activeRoute.polyline[0]
       const destPt = activeRoute.polyline[activeRoute.polyline.length - 1]
@@ -377,7 +407,7 @@ export function MapCanvas({
         maxZoom: 17,
       })
     }
-  }, [routes, selectedRouteId, directionsOpen, theme, navigating, onSelectRoute])
+  }, [safeRoutes, safeSelectedRouteId, directionsOpen, theme, navigating, onSelectRoute])
 
   // Render obstacle markers
   useEffect(() => {
@@ -423,7 +453,7 @@ export function MapCanvas({
     group.clearLayers()
 
     if (!navigating) return
-    const activeRoute = routes.find((r) => r.id === selectedRouteId) ?? routes[0]
+    const activeRoute = safeRoutes.find((r) => r.id === safeSelectedRouteId) ?? safeRoutes[0]
     if (!activeRoute || activeRoute.steps.length === 0) return
 
     const step = activeRoute.steps[Math.min(navStepIndex, activeRoute.steps.length - 1)]
@@ -450,7 +480,7 @@ export function MapCanvas({
     }).addTo(group)
 
     map.flyTo(userCoords, 17, { duration: 0.55 })
-  }, [navigating, navStepIndex, navDeviated, routes, selectedRouteId])
+  }, [navigating, navStepIndex, navDeviated, safeRoutes, safeSelectedRouteId])
 
   // Render picked pin when user is selecting coordinates for a report
   useEffect(() => {
@@ -490,6 +520,14 @@ export function MapCanvas({
         <div className="gm-pick-banner shadow-sm" role="status">
           <AddLocationAltRoundedIcon fontSize="small" />
           <span>Click anywhere on the map to set the obstacle location</span>
+        </div>
+      )}
+
+      {!pickLocationMode && compliant.strippedGoogleRoutes > 0 && (
+        <div className="gm-pick-banner shadow-sm" role="status">
+          <span>
+            Fallback OSM map active: Google-sourced routes are hidden for ToS compliance. Showing non-Google routes &amp; AccessPath obstacles only.
+          </span>
         </div>
       )}
 
@@ -571,6 +609,7 @@ export function MapCanvas({
 
       {/* Bottom-right Google Maps-style Floating Controls (Zoom + Recenter + Campus Jump) */}
       <div className="gm-right-controls">
+        <OsmLayerControl layer={osm} />
         <div className="gm-campus-switch shadow-sm" role="group" aria-label="Test area campus switcher">
           <button
             type="button"

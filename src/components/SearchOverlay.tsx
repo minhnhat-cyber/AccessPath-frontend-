@@ -269,6 +269,7 @@ export function SearchOverlay({
           >
             <AddAlertRoundedIcon sx={{ fontSize: 18 }} />
             <span className="d-none d-sm-inline">Report obstacle</span>
+            <span className="d-sm-none">Report</span>
           </button>
         )}
 
@@ -277,8 +278,8 @@ export function SearchOverlay({
           className={`gm-round-action shadow-sm ${voiceEnabled ? 'active-voice' : ''}`}
           disabled={!voiceSupported}
           aria-pressed={voiceEnabled}
-          aria-label={voiceEnabled ? 'Mute voice guidance' : 'Enable voice guidance'}
-          title={voiceSupported ? (voiceEnabled ? 'Voice guidance on' : 'Voice guidance off') : 'Voice not supported'}
+          aria-label={voiceEnabled ? 'Mute experimental voice guidance' : 'Enable experimental voice guidance'}
+          title={voiceSupported ? (voiceEnabled ? 'Voice guidance on (Experimental)' : 'Voice guidance off (Experimental)') : 'Voice not supported'}
           onClick={onToggleVoice}
         >
           {voiceEnabled ? <VolumeUpRoundedIcon fontSize="small" /> : <VolumeOffRoundedIcon fontSize="small" />}

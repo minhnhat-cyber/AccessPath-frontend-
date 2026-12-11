@@ -9,7 +9,7 @@ import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded'
 import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded'
 import VolumeOffRoundedIcon from '@mui/icons-material/VolumeOffRounded'
 import { CAMPUSES } from '../data/campuses'
-import { computeChallenge, computeTrust, IMPACT_LABELS, TRUST_LABELS } from '../engine/routeEvaluator'
+import { computeChallenge, computeTrust, IMPACT_LABELS, PATH_CONTEXT_LABELS, TRUST_LABELS } from '../engine/routeEvaluator'
 import type { CampusId, NeedsGroupId, Obstacle } from '../types/accesspath'
 import { AccountPanel } from './AccountPanel'
 import type { Account } from './AccountPanel'
@@ -171,6 +171,7 @@ export function SideDrawer({
                     <span className="d-flex align-items-center gap-2">
                       {voiceEnabled ? <VolumeUpRoundedIcon fontSize="small" /> : <VolumeOffRoundedIcon fontSize="small" />}
                       Voice Guidance (Web Speech)
+                      <span className="gm-exp-badge">Experimental</span>
                     </span>
                     <span className={`badge rounded-pill ${voiceEnabled ? 'text-bg-success' : 'text-bg-secondary'}`}>
                       {voiceEnabled ? 'On' : 'Off'}
@@ -238,6 +239,11 @@ export function SideDrawer({
                           {IMPACT_LABELS[challenge]}
                         </span>
                         <span className="gm-metric-chip neutral">{obs.duration}</span>
+                        {obs.pathContext && (
+                          <span className="gm-metric-chip neutral">
+                            {PATH_CONTEXT_LABELS[obs.pathContext]}
+                          </span>
+                        )}
                         <span className="gm-metric-chip neutral">
                           {trust.distinctReporters} reporter{trust.distinctReporters === 1 ? '' : 's'}
                         </span>

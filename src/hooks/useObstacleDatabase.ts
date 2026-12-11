@@ -20,6 +20,7 @@ export function mergeRemote(local: Obstacle[], remote: Obstacle[]) {
     if (!pending.length && JSON.stringify(current) === JSON.stringify(obstacle)) continue
     records.set(obstacle.id, {
       ...obstacle,
+      ...(pending.length && current.reopenFrom ? { reopenFrom: current.reopenFrom } : {}),
       reports: [...pending, ...obstacle.reports],
     })
     changed = true
