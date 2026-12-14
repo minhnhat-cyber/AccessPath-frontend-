@@ -89,7 +89,13 @@ export function ReportModal({
   const [description, setDescription] = useState('')
   const [aiStatus, setAiStatus] = useState('')
   const [draftPending, setDraftPending] = useState(false)
-  const descriptionRevision = useRef(0)
+  const draftRevision = useRef(0)
+  const photoRevision = useRef(0)
+  const [readingPhoto, setReadingPhoto] = useState(false)
+  function invalidateDraft() {
+    draftRevision.current++
+    setAiStatus(draftPending ? 'Form changed. The pending draft will be ignored.' : '')
+  }
   const [photo, setPhoto] = useState<string | undefined>(undefined)
   const [photoError, setPhotoError] = useState('')
   const [serverMatches, setServerMatches] = useState<{ key: string; obstacles: Obstacle[] }>()
@@ -137,15 +143,16 @@ export function ReportModal({
     }
     if (autoTagMap[nextType]) {
       setTags(autoTagMap[nextType]!)
-    }
+    } else setTags([])
   }
 
   function toggleTag(tag: ObstacleTag) {
+    invalidateDraft()
     setTags((prev) => (prev.includes(tag) ? prev.filter((t) => t !== tag) : [...prev, tag]))
   }
 
   async function handleAiDraft() {
-    const revision = descriptionRevision.current
+    const revision = draftRevision.current
     setDraftPending(true)
     setAiStatus(photo ? 'Drafting with AI from form details and photo…' : 'Drafting with AI from form details…')
     try {
@@ -160,7 +167,7 @@ export function ReportModal({
         userNotes: description,
         photo,
       })
-      if (descriptionRevision.current === revision) {
+      if (draftRevision.current === revision) {
         setDescription(result.draft)
         setAiStatus(result.statusMessage)
       }
@@ -178,9 +185,17 @@ export function ReportModal({
       return
     }
     setPhotoError('')
+    const version = ++photoRevision.current
+    setReadingPhoto(true)
     const reader = new FileReader()
+    reader.onloadend = () => {
+      if (version === photoRevision.current) setReadingPhoto(false)
+    }
+    reader.onerror = () => {
+      if (version === photoRevision.current) setPhotoError('Could not read this photo. Try another file.')
+    }
     reader.onload = () => {
-      if (typeof reader.result === 'string') setPhoto(reader.result)
+      if (version === photoRevision.current && typeof reader.result === 'string') setPhoto(reader.result)
     }
     reader.readAsDataURL(file)
   }
@@ -189,7 +204,7 @@ export function ReportModal({
     const cleanLocation = locationName.trim() || CAMPUSES[campus].name
     return {
       campus,
-      title: title.trim() || `${type} near ${cleanLocation}`,
+      title: title.trim() || `${type} near ${cleanLocation}`.slice(0, 200),
       locationName: cleanLocation,
       coords: initialCoords,
       type,
@@ -231,7 +246,7 @@ export function ReportModal({
               Report accessibility obstacle
             </h2>
             <div className="small gm-muted">
-              {CAMPUSES[campus].name} · Feeds directly into Challenge → Trust route evaluation
+              {CAMPUSES[campus].name}
             </div>
           </div>
           <button type="button" className="gm-icon-btn" aria-label="Close report modal" onClick={onClose}>
@@ -239,7 +254,9 @@ export function ReportModal({
           </button>
         </div>
 
-        <form className="gm-modal-body" onSubmit={handleSubmit}>
+        <form className="gm-modal-body" onChangeCapture={event => {
+          if ((event.target as HTMLElement).id !== 'rep-impact-reviewed') invalidateDraft()
+        }} onSubmit={handleSubmit}>
           {/* Location + Map Picker */}
           <div className="mb-3">
             <label className="form-label small fw-semibold mb-1" htmlFor="rep-location">
@@ -266,7 +283,7 @@ export function ReportModal({
               </button>
             </div>
             <div className="form-text small gm-muted">
-              Pin: {initialCoords[0].toFixed(5)}, {initialCoords[1].toFixed(5)} (right-click map anytime to report at a spot)
+              Pin: {initialCoords[0].toFixed(5)}, {initialCoords[1].toFixed(5)}
             </div>
           </div>
 
@@ -330,7 +347,7 @@ export function ReportModal({
               ))}
             </select>
             <div className="form-text small gm-muted">
-              Helps pedestrians distinguish parallel stairs vs. ramps or footbridges vs. ground sidewalks where 2D routes overlap.
+              Helps distinguish nearby paths, such as a ramp beside stairs.
             </div>
           </div>
 
@@ -378,7 +395,7 @@ export function ReportModal({
           </div>
           <div className="mb-3">
             <div className="form-label small fw-semibold mb-1">
-              Impact by needs group (Priority 1 · Challenge pts)
+              Difficulty for each group
             </div>
             <div className="row g-2">
               {NEEDS_PROFILES.map((profile) => (
@@ -392,12 +409,11 @@ export function ReportModal({
                       className="form-select form-select-sm"
                       aria-label={`Impact for ${profile.label}`}
                       value={impacts[profile.id]}
-                      onChange={(e) =>
-                        setImpacts((prev) => ({
-                          ...prev,
-                          [profile.id]: e.target.value as ImpactLevel,
-                        }))
-                      }
+                      onChange={(e) => {
+                        const value = e.target.value as ImpactLevel
+                        setImpacts(prev => ({ ...prev, [profile.id]: value }))
+                        setImpactReviewed(false)
+                      }}
                     >
                       {(['passable', 'difficult', 'impassable'] as ImpactLevel[]).map((lvl) => (
                         <option key={lvl} value={lvl}>
@@ -419,14 +435,15 @@ export function ReportModal({
                 onChange={(event) => setImpactReviewed(event.target.checked)}
               />
               <label className="form-check-label small" htmlFor="rep-impact-reviewed">
-                I reviewed the impact level for all three groups; these values reflect my assessment.
+                I reviewed the difficulty for all three groups.
               </label>
             </div>
           </div>
 
           {/* Accessibility Tags */}
-          <div className="mb-3">
-            <div className="form-label small fw-semibold mb-1">Accessibility tags</div>
+          <details className="mb-3">
+            <summary className="small fw-semibold mb-1">Accessibility tags ({tags.length} selected)</summary>
+            {tags.length > 0 && <p className="small gm-muted">{tags.map(tag => TAG_LABELS[tag]).join(', ')}</p>}
             <div className="d-flex flex-wrap gap-1">
               {OBSTACLE_TAGS.map((tag) => {
                 const active = tags.includes(tag)
@@ -443,7 +460,7 @@ export function ReportModal({
                 )
               })}
             </div>
-          </div>
+          </details>
 
           {/* Description + AI Draft Helper (2026-12-02 chốt) */}
           <div className="mb-3">
@@ -455,12 +472,13 @@ export function ReportModal({
                 type="button"
                 className="btn btn-sm gm-ai-draft-btn d-flex align-items-center gap-1"
                 onClick={handleAiDraft}
-                disabled={draftPending}
+                disabled={draftPending || readingPhoto}
               >
                 <AutoAwesomeRoundedIcon sx={{ fontSize: 15 }} />
                 {photo ? 'AI Draft Description (with photo)' : 'AI Draft Description'}
               </button>
             </div>
+            <div className="small gm-muted mb-1">{description.length}/4,000 characters. Drafting sends these notes and any attached photo to Gemini.</div>
             <textarea
               id="rep-desc"
               maxLength={4000}
@@ -469,7 +487,6 @@ export function ReportModal({
               required
               value={description}
               onChange={(e) => {
-                descriptionRevision.current++
                 setDescription(e.target.value)
               }}
               placeholder="Describe the obstacle or click AI Draft Description for an editable starting draft..."
@@ -496,7 +513,7 @@ export function ReportModal({
                   type="button"
                   className="btn btn-sm btn-danger rounded-circle position-absolute top-0 end-0 m-1 p-1 lh-1"
                   aria-label="Remove photo"
-                  onClick={() => setPhoto(undefined)}
+                  onClick={() => { photoRevision.current++; invalidateDraft(); setReadingPhoto(false); setPhoto(undefined) }}
                 >
                   <DeleteOutlineRoundedIcon sx={{ fontSize: 15 }} />
                 </button>
@@ -511,7 +528,7 @@ export function ReportModal({
             {duplicateMatch && <button type="button" className="btn btn-sm gm-btn-subtle" onClick={() => setSeparateKey(matchKey)}>
               Keep separate
             </button>}
-            <button type="submit" className="btn btn-primary btn-sm rounded-pill px-4 fw-semibold">
+            <button disabled={readingPhoto || draftPending} type="submit" className="btn btn-primary btn-sm rounded-pill px-4 fw-semibold">
               {duplicateMatch?.obstacle.archived ? 'Reopen and report again' : duplicateMatch ? 'Add to existing report' : 'Submit obstacle report'}
             </button>
           </div>

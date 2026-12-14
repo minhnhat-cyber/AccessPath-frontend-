@@ -73,6 +73,7 @@ export interface Place {
 
 export interface ObstacleReportEntry {
   inactive?: boolean
+  stale?: boolean
   id: string
   reporterId: string
   reporterName: string
@@ -102,6 +103,7 @@ export interface Obstacle {
   adminVerified: boolean
   localConfirmation?: 'still_there' | 'cleared'
   expired?: boolean
+  observedAt?: string
   reopenFrom?: string
   archived?: boolean
   updatedAt: string
@@ -110,8 +112,17 @@ export interface Obstacle {
 export interface RouteStep {
   instruction: string
   distanceText: string
+  distanceMeters?: number
   maneuver: 'depart' | 'straight' | 'left' | 'right' | 'slight-left' | 'slight-right' | 'arrive'
   coords: LatLng
+}
+
+export interface Passage {
+  campus: CampusId
+  group: NeedsGroupId
+  start: LatLng
+  end: LatLng
+  observedAt: string
 }
 
 export interface CandidateRoute {
@@ -146,6 +157,8 @@ export interface EvaluatedRoute extends CandidateRoute {
   impassableConfirmed: number
   impassableUnverified: number
   difficultCount: number
+  coveragePercent: number
+  coverageBand: number
   withinLengthLimit: boolean
   exceedsHardDetourCap: boolean
   lengthRatio: number

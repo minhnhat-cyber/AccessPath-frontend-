@@ -11,14 +11,13 @@ const values: Record<string, string> = {
 
 export function OsmLayerControl({ layer }: { layer: ReturnType<typeof useOsmAccessibility> }) {
   return <div className="gm-osm-control">
-    <button type="button" className="btn btn-light btn-sm shadow-sm d-inline-flex align-items-center gap-1" aria-pressed={layer.enabled}
+    <button type="button" className="btn gm-btn-subtle w-100" aria-pressed={layer.enabled}
       onClick={() => layer.setEnabled((value) => !value)}>
-      OSM accessibility <span className="gm-exp-badge">Experimental</span>
+      OSM accessibility · {layer.enabled ? 'On' : 'Off'}
     </button>
     {layer.enabled && <section className="gm-osm-panel shadow-sm" aria-label="OpenStreetMap accessibility information">
-      <p className="mb-1"><span className="gm-exp-badge">Experimental</span> Tier-2 OpenStreetMap Overpass overlay</p>
       <p className="mb-1" role="status">{layer.message}</p>
-      <p className="mb-1">Purple O markers and lines: mapped features. Marker locations are approximate. Missing tags mean unknown. These details do not affect route ranking.</p>
+      <p className="mb-1">Purple markers and lines show approximate mapped features. Missing tags mean unknown.</p>
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
       {layer.fetchedAt && <p className="mb-0">Retrieved: {new Date(layer.fetchedAt).toLocaleString()}</p>}
       {layer.features && layer.features.length > 0 && <label className="d-block mt-2">Inspect a mapped feature

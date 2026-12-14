@@ -1,55 +1,49 @@
 import { useMemo, useState } from 'react'
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded'
-import SearchRoundedIcon from '@mui/icons-material/SearchRounded'
+import MyLocationRoundedIcon from '@mui/icons-material/MyLocationRounded'
+import SchoolRoundedIcon from '@mui/icons-material/SchoolRounded'
+import LayersRoundedIcon from '@mui/icons-material/LayersRounded'
+import ExpandMoreRoundedIcon from '@mui/icons-material/ExpandMoreRounded'
 import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import DirectionsRoundedIcon from '@mui/icons-material/DirectionsRounded'
 import AccessibleRoundedIcon from '@mui/icons-material/AccessibleRounded'
 import VisibilityOffRoundedIcon from '@mui/icons-material/VisibilityOffRounded'
 import DirectionsWalkRoundedIcon from '@mui/icons-material/DirectionsWalkRounded'
 import AddAlertRoundedIcon from '@mui/icons-material/AddAlertRounded'
-import VolumeUpRoundedIcon from '@mui/icons-material/VolumeUpRounded'
-import VolumeOffRoundedIcon from '@mui/icons-material/VolumeOffRounded'
-import DarkModeRoundedIcon from '@mui/icons-material/DarkModeRounded'
-import LightModeRoundedIcon from '@mui/icons-material/LightModeRounded'
-import FlagRoundedIcon from '@mui/icons-material/FlagRounded'
-import PlaceRoundedIcon from '@mui/icons-material/PlaceRounded'
 import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
-import RouteRoundedIcon from '@mui/icons-material/RouteRounded'
-import { CAMPUSES, NEEDS_PROFILES } from '../data/campuses'
-import type { CampusId, NeedsGroupId, Obstacle, Place } from '../types/accesspath'
+import { NEEDS_PROFILES } from '../data/campuses'
+import type { CampusId, NeedsGroupId, Obstacle } from '../types/accesspath'
 
 interface SearchOverlayProps {
   campus: CampusId
-  theme: 'light' | 'dark'
   needsGroup: NeedsGroupId
-  places: Place[]
   obstacles: Obstacle[]
-  activeCategoryFilter: string
-  directionsOpen: boolean
-  navigating: boolean
-  voiceEnabled: boolean
-  voiceSupported: boolean
-  activeObstacleCount: number
+  filtered: boolean
+  onOpenLayers: () => void
+  onLocate: () => void
+  located: boolean
+  locating: boolean
   onOpenDrawer: () => void
-  onOpenDirections: (destinationPlace?: Place) => void
-  onSelectPlace: (place: Place) => void
+  onOpenDirections: () => void
   onSelectObstacle: (obstacleId: string) => void
   onNeedsGroupChange: (group: NeedsGroupId) => void
-  onCategoryFilterChange: (filter: string) => void
   onOpenReport: () => void
-  onToggleVoice: () => void
-  onToggleTheme: () => void
-  onOpenReportsList: () => void
 }
 
-const FILTER_CHIPS = [
-  { id: 'all', label: 'All obstacles' },
-  { id: 'Stairs without ramp', label: 'Stairs' },
-  { id: 'Blocked tactile paving', label: 'Tactile paving' },
-  { id: 'Missing curb ramp', label: 'No curb ramp' },
-  { id: 'Construction / roadwork', label: 'Construction' },
-  { id: 'Crossing without audible signal', label: 'Crossings' },
-]
+export function ProfileSelect({ value, onChange }: {
+  value: NeedsGroupId
+  onChange: (value: NeedsGroupId) => void
+}) {
+  return <label className="ap-profile shadow-sm">
+    <ProfileIcon group={value} size={19} />
+    <span>{NEEDS_PROFILES.find(profile => profile.id === value)?.shortLabel}</span>
+    <ExpandMoreRoundedIcon fontSize="small" />
+    <select value={value} aria-label="Mobility profile for routes"
+      onChange={event => onChange(event.target.value as NeedsGroupId)}>
+      {NEEDS_PROFILES.map(profile => <option key={profile.id} value={profile.id}>{profile.label}</option>)}
+    </select>
+  </label>
+}
 
 export function ProfileIcon({ group, size = 18 }: { group: NeedsGroupId; size?: number }) {
   if (group === 'wheelchair') return <AccessibleRoundedIcon sx={{ fontSize: size }} />
@@ -59,67 +53,31 @@ export function ProfileIcon({ group, size = 18 }: { group: NeedsGroupId; size?: 
 
 export function SearchOverlay({
   campus,
-  theme,
   needsGroup,
-  places,
   obstacles,
-  activeCategoryFilter,
-  directionsOpen,
-  navigating,
-  voiceEnabled,
-  voiceSupported,
-  activeObstacleCount,
+  filtered, onOpenLayers, onLocate, located, locating,
   onOpenDrawer,
   onOpenDirections,
-  onSelectPlace,
   onSelectObstacle,
   onNeedsGroupChange,
-  onCategoryFilterChange,
   onOpenReport,
-  onToggleVoice,
-  onToggleTheme,
-  onOpenReportsList,
 }: SearchOverlayProps) {
   const [query, setQuery] = useState('')
   const [focused, setFocused] = useState(false)
 
   const searchResults = useMemo(() => {
     const q = query.trim().toLowerCase()
-    const campusPlaces = places.filter((p) => p.campus === campus)
-    const campusObs = obstacles.filter((o) => o.campus === campus)
-
-    if (!q) {
-      return {
-        places: campusPlaces.slice(0, 4),
-        obstacles: campusObs.slice(0, 2),
-      }
-    }
-    return {
-      places: places
-        .filter(
-          (p) =>
-            p.name.toLowerCase().includes(q) ||
-            p.subtitle.toLowerCase().includes(q) ||
-            p.shortName.toLowerCase().includes(q)
-        )
-        .slice(0, 4),
-      obstacles: obstacles
-        .filter(
-          (o) =>
-            o.title.toLowerCase().includes(q) ||
-            o.locationName.toLowerCase().includes(q) ||
-            o.type.toLowerCase().includes(q)
-        )
-        .slice(0, 3),
-    }
-  }, [query, places, obstacles, campus])
+    return obstacles.filter(obstacle => obstacle.campus === campus &&
+      [obstacle.title, obstacle.locationName, obstacle.type].some(value => value.toLowerCase().includes(q))
+    ).slice(0, 3)
+  }, [query, obstacles, campus])
 
   return (
     <>
-      {/* Top-left floating Google Maps search bar + category chips (visible when not in Directions/Nav) */}
-      {!directionsOpen && !navigating && (
-        <div className="gm-top-left-bar">
-          <div className="gm-search-wrapper">
+      <div className="gm-top-left-bar">
+          <div className="gm-search-wrapper"
+            onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false) }}
+            onKeyDown={event => { if (event.key === 'Escape') setFocused(false) }}>
             <div className={`gm-search-pill shadow ${focused ? 'focused' : ''}`}>
               <button
                 type="button"
@@ -136,25 +94,24 @@ export function SearchOverlay({
                 className="gm-search-input"
                 value={query}
                 onFocus={() => setFocused(true)}
-                onBlur={() => window.setTimeout(() => setFocused(false), 180)}
-                onChange={(e) => setQuery(e.target.value)}
-                placeholder={`Search AccessPath · ${CAMPUSES[campus].name}`}
-                aria-label="Search places or accessibility obstacles"
+                onClick={() => setFocused(true)}
+                onChange={(e) => { setQuery(e.target.value); setFocused(true) }}
+                placeholder="Search obstacle reports"
+                aria-label="Search obstacle reports"
               />
 
-              {query ? (
+              {query && (
                 <button
                   type="button"
                   className="gm-icon-btn"
                   aria-label="Clear search"
-                  onClick={() => setQuery('')}
+                  onClick={event => {
+                    setQuery('')
+                    event.currentTarget.closest('.gm-search-pill')?.querySelector('input')?.focus()
+                  }}
                 >
                   <CloseRoundedIcon fontSize="small" />
                 </button>
-              ) : (
-                <span className="gm-search-icon-static" aria-hidden="true">
-                  <SearchRoundedIcon fontSize="small" />
-                </span>
               )}
 
               <span className="gm-pill-divider" />
@@ -171,40 +128,13 @@ export function SearchOverlay({
             </div>
 
             {focused && (
-              <div className="gm-search-dropdown shadow-lg" role="listbox" aria-label="Search suggestions">
-                <div className="gm-dropdown-section-label">
-                  {query ? 'Matching places' : `Suggested in ${CAMPUSES[campus].name}`}
-                </div>
-                {searchResults.places.map((place) => (
-                  <button
-                    key={place.id}
-                    type="button"
-                    className="gm-dropdown-item"
-                    onMouseDown={() => {
-                      setQuery(place.name)
-                      setFocused(false)
-                      onSelectPlace(place)
-                    }}
-                  >
-                    <PlaceRoundedIcon fontSize="small" className="text-primary flex-shrink-0" />
-                    <div className="text-start overflow-hidden">
-                      <div className="fw-medium text-truncate">{place.name}</div>
-                      <div className="small gm-muted text-truncate">{place.subtitle}</div>
-                    </div>
-                  </button>
-                ))}
-
-                {searchResults.obstacles.length > 0 && (
-                  <>
-                    <div className="gm-dropdown-section-label border-top mt-1 pt-2">
-                      Reported obstacles
-                    </div>
-                    {searchResults.obstacles.map((obs) => (
+              <div className="gm-search-dropdown shadow-lg" role="group" aria-label="Search suggestions">
+                {searchResults.map((obs) => (
                       <button
                         key={obs.id}
                         type="button"
                         className="gm-dropdown-item"
-                        onMouseDown={() => {
+                        onClick={() => {
                           setFocused(false)
                           onSelectObstacle(obs.id)
                         }}
@@ -216,104 +146,31 @@ export function SearchOverlay({
                         </div>
                       </button>
                     ))}
-                  </>
-                )}
 
-                {searchResults.places.length === 0 && searchResults.obstacles.length === 0 && (
-                  <div className="p-3 small gm-muted">No matching places or obstacles found.</div>
+                {searchResults.length === 0 && (
+                  <div className="p-3 small gm-muted">No matching obstacle reports. Use Directions to find an address.</div>
                 )}
               </div>
             )}
           </div>
 
-          {/* Horizontal Google Maps-style rounded chips: Needs Profile + Obstacle Filters */}
-          <div className="gm-chips-strip" role="toolbar" aria-label="Profile and obstacle filters">
-            {NEEDS_PROFILES.map((profile) => (
-              <button
-                key={profile.id}
-                type="button"
-                className={`gm-chip gm-chip-profile shadow-sm ${needsGroup === profile.id ? 'active' : ''}`}
-                aria-pressed={needsGroup === profile.id}
-                onClick={() => onNeedsGroupChange(profile.id)}
-              >
-                <ProfileIcon group={profile.id} size={16} />
-                <span>{profile.shortLabel}</span>
-              </button>
-            ))}
-
-            <span className="gm-chip-sep" aria-hidden="true" />
-
-            {FILTER_CHIPS.map((chip) => (
-              <button
-                key={chip.id}
-                type="button"
-                className={`gm-chip shadow-sm ${activeCategoryFilter === chip.id ? 'active-filter' : ''}`}
-                aria-pressed={activeCategoryFilter === chip.id}
-                onClick={() => onCategoryFilterChange(chip.id)}
-              >
-                {chip.label}
-              </button>
-            ))}
+          <div className="ap-map-options">
+            <ProfileSelect value={needsGroup} onChange={onNeedsGroupChange} />
+            <button type="button" className="ap-layers shadow-sm" onClick={onOpenLayers}
+              aria-label="Map layers" title="Map layers and obstacle filters">
+              <LayersRoundedIcon fontSize="small" /> {filtered ? 'Filtered' : 'Layers'}
+            </button>
           </div>
-        </div>
-      )}
-
-      {/* Top-right floating AccessPath controls (Zero Google Logo!) */}
-      <div className="gm-top-right-bar">
-        {!navigating && (
-          <button
-            type="button"
-            className="btn gm-report-pill shadow-sm d-flex align-items-center gap-1"
-            onClick={onOpenReport}
-            title="Report an accessibility obstacle"
-          >
-            <AddAlertRoundedIcon sx={{ fontSize: 18 }} />
-            <span className="d-none d-sm-inline">Report obstacle</span>
-            <span className="d-sm-none">Report</span>
-          </button>
-        )}
-
-        <button
-          type="button"
-          className={`gm-round-action shadow-sm ${voiceEnabled ? 'active-voice' : ''}`}
-          disabled={!voiceSupported}
-          aria-pressed={voiceEnabled}
-          aria-label={voiceEnabled ? 'Mute experimental voice guidance' : 'Enable experimental voice guidance'}
-          title={voiceSupported ? (voiceEnabled ? 'Voice guidance on (Experimental)' : 'Voice guidance off (Experimental)') : 'Voice not supported'}
-          onClick={onToggleVoice}
-        >
-          {voiceEnabled ? <VolumeUpRoundedIcon fontSize="small" /> : <VolumeOffRoundedIcon fontSize="small" />}
+      </div>
+      <div className="ap-map-actions">
+        <button type="button" className="gm-round-action shadow" disabled={locating}
+          aria-label={located ? 'Return to campus' : 'Show current location'}
+          title={located ? 'Return to campus' : 'Show current location'} onClick={onLocate}>
+          {locating ? <span className="spinner-border spinner-border-sm" /> : located ? <SchoolRoundedIcon /> : <MyLocationRoundedIcon />}
         </button>
-
-        <button
-          type="button"
-          className="gm-round-action shadow-sm"
-          aria-label={theme === 'dark' ? 'Switch to light map theme' : 'Switch to dark map theme'}
-          title={theme === 'dark' ? 'Light mode' : 'Dark mode (Night)'}
-          onClick={onToggleTheme}
-        >
-          {theme === 'dark' ? <LightModeRoundedIcon fontSize="small" /> : <DarkModeRoundedIcon fontSize="small" />}
-        </button>
-
-        <button
-          type="button"
-          className="gm-round-action shadow-sm position-relative"
-          aria-label="Open community obstacle reports"
-          title="Community reports"
-          onClick={onOpenReportsList}
-        >
-          <FlagRoundedIcon fontSize="small" />
-          <span className="gm-count-badge">{activeObstacleCount}</span>
-        </button>
-
-        <button
-          type="button"
-          className="gm-brand-pill shadow-sm d-none d-md-flex align-items-center gap-1"
-          onClick={onOpenDrawer}
-          title="About AccessPath"
-        >
-          <RouteRoundedIcon sx={{ fontSize: 17 }} />
-          <span>AccessPath</span>
+        <button type="button" className="btn gm-report-pill shadow d-flex align-items-center gap-2"
+          onClick={onOpenReport}>
+          <AddAlertRoundedIcon fontSize="small" /> Report obstacle
         </button>
       </div>
     </>

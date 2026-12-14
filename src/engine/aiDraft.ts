@@ -44,7 +44,7 @@ export interface AiDraftResult {
 export function buildAiDraftRequestPayload(input: AiDraftFormInput): AiDraftRequestPayload {
   const cleanLocation = input.locationName.trim() || 'this footpath segment'
   const cleanTitle = input.title?.trim()
-  const cleanNotes = input.userNotes?.trim().slice(0, 1000)
+  const cleanNotes = input.userNotes?.trim().slice(0, 4000)
 
   const facts: AiDraftRequestPayload['facts'] = {
     locationName: cleanLocation,
@@ -73,7 +73,8 @@ export function buildFallbackDraftDescription(input: AiDraftFormInput): string {
   })
   const cleanNotes = input.userNotes?.trim()
   if (!cleanNotes || cleanNotes === base) return base
-  return `${base} Additional notes: ${cleanNotes}`
+  const combined = `${base} Additional notes: ${cleanNotes}`
+  return combined.length <= 4000 ? combined : cleanNotes
 }
 
 export async function requestAiDraft(
@@ -92,7 +93,7 @@ export async function requestAiDraft(
     if (!response.ok) throw new Error('Draft unavailable')
     const data = (await response.json()) as { draft?: string; usedPhoto?: boolean }
     const draft = data.draft?.trim()
-    if (!draft) throw new Error('Draft unavailable')
+    if (!draft || draft.length > 4000) throw new Error('Draft unavailable')
 
     const usedPhoto = Boolean(data.usedPhoto && input.photo)
     return {
@@ -108,7 +109,9 @@ export async function requestAiDraft(
       draft: fallback,
       source: 'fallback',
       usedPhoto: false,
-      statusMessage: 'AI service unavailable. Created a template draft from your selections—review and edit before sending.',
+      statusMessage: fallback === input.userNotes?.trim()
+        ? 'AI unavailable. Your notes were kept unchanged to fit the 4,000 character limit.'
+        : 'AI service unavailable. Created a template draft from your selections—review and edit before sending.',
     }
   }
 }

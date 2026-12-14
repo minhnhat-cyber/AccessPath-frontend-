@@ -6,9 +6,6 @@ import { MapCanvas } from './MapCanvas'
 import type { MapCanvasProps } from './MapCanvas'
 import { loadGoogleMaps } from './googleMaps'
 import type { MapInstance, MapsApi } from './googleMaps'
-import { useOsmAccessibility } from '../hooks/useOsmAccessibility'
-import { OsmLayerControl } from './OsmLayerControl'
-
 const toPoint = ([lat, lng]: LatLng) => ({ lat, lng })
 type TraffyArea = { id: string; coords: LatLng; label: string; count: number }
 
@@ -16,17 +13,16 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
   const container = useRef<HTMLDivElement>(null)
   const [mapState, setMapState] = useState<{ map: MapInstance; api: MapsApi }>()
   const [error, setError] = useState('')
-  const [showTraffy, setShowTraffy] = useState(false)
+  const { showTraffy, location, osmFeatures } = props
   const [traffy, setTraffy] = useState<{ campus: string; areas: TraffyArea[]; message: string }>()
   const {
     campus, mapLayer, routes, comparisonPath, selectedRouteId, places, obstacles, showObstacles,
     pickLocationMode, pickedCoords, navigating, navStepIndex, activePlaceId, selectedObstacleId,
   } = props
-  const osm = useOsmAccessibility(campus, !error)
-  const selectOsm = useEffectEvent(osm.select)
+  const selectOsm = useEffectEvent(props.onOsmSelect)
   const selectedRoute = routes.find((route) => route.id === selectedRouteId)
   const selectedPath = selectedRoute?.polyline
-  const navigationPoint = navigating ? selectedRoute?.steps[navStepIndex]?.coords : undefined
+  const navigationPoint = navigating && !location ? selectedRoute?.steps[navStepIndex]?.coords : undefined
   const selectedPlace = places.find((place) => place.id === activePlaceId)
   const selectedObstacle = obstacles.find((obstacle) => obstacle.id === selectedObstacleId)
   const onPickCoords = useEffectEvent(props.onPickCoords)
@@ -38,13 +34,13 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
   useEffect(() => {
     let active = true
     const onAuthFailure = () => {
-      if (active) setError('Google Maps is unavailable. Showing the campus map.')
+      if (active) setError('Campus map · Google Maps unavailable')
     }
     window.addEventListener('accesspath-maps-auth-failed', onAuthFailure)
     void loadGoogleMaps().then((api) => {
       if (!active || !container.current) return
       const initial = CAMPUSES.huamak
-      setMapState({ map: new api.Map(container.current, { center: toPoint(initial.center), zoom: initial.zoom }), api })
+      setMapState({ map: new api.Map(container.current, { center: toPoint(initial.center), zoom: initial.zoom, disableDefaultUI: true, zoomControl: true }), api })
     }).catch(onAuthFailure)
     return () => {
       active = false
@@ -56,40 +52,51 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
     const config = CAMPUSES[campus]
     mapState?.map.setCenter(toPoint(config.center))
     mapState?.map.setZoom(config.zoom)
-  }, [campus, mapState])
+  }, [campus, mapState, props.campusFocus])
 
   useEffect(() => {
     mapState?.map.setMapTypeId(mapLayer === 'satellite' ? 'satellite' : 'roadmap')
   }, [mapLayer, mapState])
 
   useEffect(() => {
-    if (!mapState || !osm.features) return
+    if (!mapState || !location) return
     const { map, api } = mapState
-    const cleanups = osm.features.map((feature) => {
+    map.setCenter(toPoint(location))
+    map.setZoom(17)
+    const marker = new api.Marker({ map, position: toPoint(location), title: 'Your approximate location', zIndex: 12,
+      icon: { path: 'M -8 0 a 8 8 0 1 0 16 0 a 8 8 0 1 0 -16 0', fillColor: '#1764cf',
+        fillOpacity: 1, strokeColor: '#fff', strokeWeight: 3, scale: 1 } })
+    return () => marker.setMap(null)
+  }, [mapState, location])
+
+  useEffect(() => {
+    if (!mapState || !osmFeatures) return
+    const { map, api } = mapState
+    const cleanups = osmFeatures.map((feature) => {
       const marker = new api.Marker({
-        map, position: toPoint(feature.coords), title: `OpenStreetMap: ${feature.name}`, label: 'O', zIndex: 3,
+        map, position: toPoint(feature.coords), clickable: !pickLocationMode, title: `OpenStreetMap: ${feature.name}`, label: 'O', zIndex: 3,
         icon: { path: 'M 0 -9 L 9 0 L 0 9 L -9 0 Z', fillColor: '#a78bfa', fillOpacity: 1,
           scale: 1, strokeColor: '#4c1d95', strokeWeight: 2 },
       })
       const click = marker.addListener('click', () => selectOsm(feature))
       const line = feature.geometry ? new api.Polyline({
-        map, path: feature.geometry.map(toPoint), strokeColor: '#9333ea', strokeWeight: 4, strokeOpacity: 0.7, zIndex: 0,
+        map, clickable: !pickLocationMode, path: feature.geometry.map(toPoint), strokeColor: '#9333ea', strokeWeight: 4, strokeOpacity: 0.7, zIndex: 0,
       }) : undefined
       const lineClick = line?.addListener('click', () => selectOsm(feature))
       return () => { click.remove(); lineClick?.remove(); marker.setMap(null); line?.setMap(null) }
     })
     return () => cleanups.forEach((remove) => remove())
-  }, [mapState, osm.features])
+  }, [mapState, osmFeatures, pickLocationMode])
 
   useEffect(() => {
     const visiblePath = [...(selectedPath ?? []), ...(comparisonPath ?? [])]
-    if (!mapState || navigating || !visiblePath.length) return
+    if (!mapState || navigating || pickLocationMode || !visiblePath.length) return
     const bounds = visiblePath.reduce((area, [lat, lng]) => ({
       north: Math.max(area.north, lat), south: Math.min(area.south, lat),
       east: Math.max(area.east, lng), west: Math.min(area.west, lng),
     }), { north: -90, south: 90, east: -180, west: 180 })
     mapState.map.fitBounds(bounds, 80)
-  }, [mapState, navigating, selectedPath, comparisonPath])
+  }, [mapState, navigating, pickLocationMode, selectedPath, comparisonPath])
 
   useEffect(() => {
     if (!mapState || !comparisonPath?.length) return
@@ -122,7 +129,7 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
     if (!mapState || !showTraffy || traffy?.campus !== campus) return
     const { map, api } = mapState
     const markers = traffy.areas.map((area) => new api.Marker({
-      map, position: toPoint(area.coords),
+      map, position: toPoint(area.coords), clickable: false,
       title: `Traffy Fondue: ${area.count} ${area.label.toLowerCase()} report(s) in this area`,
       label: String(area.count), zIndex: 6,
       icon: { path: 'M -10 0 a 10 10 0 1 0 20 0 a 10 10 0 1 0 -20 0',
@@ -150,21 +157,21 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
     const lines = routes.map((route) => {
       const selected = route.id === selectedRouteId
       const line = new api.Polyline({
-        map, path: route.polyline.map(toPoint), strokeColor: selected ? '#1764cf' : '#65758c',
+        map, clickable: !pickLocationMode, path: route.polyline.map(toPoint), strokeColor: selected ? '#1764cf' : '#65758c',
         strokeWeight: selected ? 7 : 4, zIndex: selected ? 2 : 1,
       })
       const listener = line.addListener('click', () => onSelectRoute(route.id))
       return () => { listener.remove(); line.setMap(null) }
     })
     return () => lines.forEach((remove) => remove())
-  }, [mapState, routes, selectedRouteId])
+  }, [mapState, routes, selectedRouteId, pickLocationMode])
 
   useEffect(() => {
     if (!mapState) return
     const { map, api } = mapState
-    const placeMarkers = places.filter((place) => place.campus === campus).map((place) => {
+    const placeMarkers = places.filter(place => place.campus === campus).map((place) => {
       const marker = new api.Marker({
-        map, position: toPoint(place.coords), title: place.name,
+        map, position: toPoint(place.coords), title: place.name, clickable: !pickLocationMode,
         icon: {
           path: 'M -5 0 a 5 5 0 1 0 10 0 a 5 5 0 1 0 -10 0',
           fillColor: '#1764cf', fillOpacity: 1, scale: 1, strokeColor: '#fff', strokeWeight: 2,
@@ -174,12 +181,12 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
       return () => { listener.remove(); marker.setMap(null) }
     })
     const obstacleMarkers = (showObstacles ? obstacles : []).filter((obstacle) => obstacle.campus === campus).map((obstacle) => {
-      const marker = new api.Marker({ map, position: toPoint(obstacle.coords), title: obstacle.title, label: '!', zIndex: 5 })
+      const marker = new api.Marker({ map, position: toPoint(obstacle.coords), title: obstacle.title, clickable: !pickLocationMode, label: '!', zIndex: 5 })
       const listener = marker.addListener('click', () => onSelectObstacle(obstacle.id))
       return () => { listener.remove(); marker.setMap(null) }
     })
     return () => [...placeMarkers, ...obstacleMarkers].forEach((remove) => remove())
-  }, [mapState, campus, places, obstacles, showObstacles])
+  }, [mapState, campus, places, obstacles, showObstacles, pickLocationMode])
 
   useEffect(() => {
     if (!mapState) return
@@ -209,39 +216,28 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
         routes={leafletSafe.routes}
         selectedRouteId={leafletSafe.selectedRouteId}
       />
-      <div className="gm-pick-banner" role="status">{error}</div>
+      {!pickLocationMode && !navigating && (!props.directionsOpen || leafletSafe.strippedGoogleRoutes > 0 || showTraffy) &&
+        <div className="ap-map-notice" role="status">
+        {showTraffy ? 'Traffy unavailable on the campus map.' : error}
+        {leafletSafe.strippedGoogleRoutes > 0 && ' Google routes are hidden on this map.'}
+      </div>}
     </>
   }
 
   return (
     <div className="gm-map-wrapper">
       <div className="gm-leaflet-container" ref={container} aria-label="AccessPath Google Maps" />
-      {(!mapState || pickLocationMode) && <div className="gm-pick-banner" role="status">
+      {((!mapState && !props.directionsOpen) || (pickLocationMode && !props.customPickerPrompt)) && <div className={mapState ? "gm-pick-banner" : "ap-map-notice"} role="status">
         {mapState ? 'Click the map to set the obstacle location' : 'Loading Google Maps…'}
       </div>}
-      <div className="gm-right-controls">
-        <OsmLayerControl layer={osm} />
-        <div className="gm-campus-switch shadow-sm" role="group" aria-label="Campus">
-          <button type="button" className={campus === 'huamak' ? 'active' : ''} onClick={() => props.onSwitchCampus('huamak')}>Hua Mak</button>
-          <button type="button" className={campus === 'suvarnabhumi' ? 'active' : ''} onClick={() => props.onSwitchCampus('suvarnabhumi')}>Suvarnabhumi</button>
-        </div>
-        <div className="d-flex gap-1">
-          <button type="button" className="btn btn-light btn-sm" onClick={() => props.onMapLayerChange(mapLayer === 'satellite' ? 'default' : 'satellite')}>
-            {mapLayer === 'satellite' ? 'Street map' : 'Satellite'}
-          </button>
-          <button type="button" className="btn btn-light btn-sm" aria-pressed={showObstacles} onClick={props.onToggleObstacles}>Obstacles</button>
-          <button type="button" className="btn btn-light btn-sm" aria-pressed={showTraffy}
-            onClick={() => setShowTraffy((value) => !value)}>
-            Traffy <span className="gm-exp-badge">Experimental</span>
-          </button>
-        </div>
+      {!pickLocationMode && !navigating && <div className="ap-map-notice">
         {showTraffy && <div className="gm-traffy-status" role="status">
-          <div className="mb-1"><span className="gm-exp-badge">Experimental</span> Tier-2 overlay · Not included in Challenge/Trust ranking</div>
+          <span className="gm-exp-badge">Experimental</span>{' '}
           {traffy?.campus === campus
             ? traffy.message || <><a href="https://exchange.traffy.in.th/docs.html" target="_blank" rel="noreferrer">Traffy Fondue</a> · Reports by area</>
             : 'Loading Traffy reports…'}
         </div>}
-      </div>
+      </div>}
     </div>
   )
 }

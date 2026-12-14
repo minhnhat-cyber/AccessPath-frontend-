@@ -20,6 +20,7 @@ import { formatDistance, IMPACT_LABELS, PATH_CONTEXT_LABELS, TRUST_LABELS } from
 import type { EvaluatedRoute, RouteStep } from '../types/accesspath'
 
 interface NavigationPanelProps {
+  confirmationProfile: string
   route: EvaluatedRoute
   stepIndex: number
   voiceEnabled: boolean
@@ -58,6 +59,7 @@ function ManeuverIcon({ maneuver }: { maneuver: RouteStep['maneuver'] }) {
 }
 
 export function NavigationPanel({
+  confirmationProfile,
   route,
   stepIndex,
   voiceEnabled,
@@ -77,6 +79,10 @@ export function NavigationPanel({
 }: NavigationPanelProps) {
   const completed = stepIndex >= route.steps.length
   const currentStep = route.steps[Math.min(stepIndex, route.steps.length - 1)]
+  // Estimate from completed steps only. No continuous GPS distance or speed is inferred.
+  const stepMeters = route.steps.reduce((sum, step) => sum + (step.distanceMeters ?? 0), 0)
+  const completedMeters = route.steps.slice(0, stepIndex).reduce((sum, step) => sum + (step.distanceMeters ?? 0), 0)
+  const fraction = stepMeters ? Math.max(0, (stepMeters - completedMeters) / stepMeters) : 1
   const promptObstacle = route.matchedObstacles.find(
     (m) => m.obstacle.id === activePromptObstacleId
   )
@@ -106,31 +112,32 @@ export function NavigationPanel({
         </div>
 
         {/* Voice Guidance Quick Bar */}
-        <div className="gm-nav-voice-bar mt-3 pt-2 d-flex align-items-center justify-content-between gap-2 flex-wrap">
-          <div className="d-flex gap-2">
+        {!completed && <div className="gm-nav-voice-bar mt-2 pt-2">
+          <div className="small mb-2">
+            {stepMeters ? 'Estimated remaining' : 'Route total'} · {Math.ceil(route.durationMinutes * fraction)} min · {formatDistance(Math.round(route.distanceMeters * fraction))}
+          </div>
+          {voiceSupported && (
+          <div className="d-flex gap-2 flex-wrap">
             <button
               type="button"
               className="btn btn-sm gm-nav-pill-btn"
-              disabled={!voiceSupported || completed}
+              aria-label="Repeat current instruction"
               onClick={onSpeakStep}
             >
-              <ReplayRoundedIcon sx={{ fontSize: 16 }} /> Repeat voice
+              <ReplayRoundedIcon sx={{ fontSize: 16 }} /> Repeat
             </button>
             <button
               type="button"
               className="btn btn-sm gm-nav-pill-btn"
-              disabled={!voiceSupported}
+              aria-pressed={voiceEnabled}
               onClick={onToggleVoice}
             >
               {voiceEnabled ? <VolumeUpRoundedIcon sx={{ fontSize: 16 }} /> : <VolumeOffRoundedIcon sx={{ fontSize: 16 }} />}
               {voiceEnabled ? 'Voice On' : 'Muted'}
               <span className="gm-exp-badge on-dark">Experimental</span>
             </button>
-          </div>
-          <span className="small opacity-75">
-            {route.durationMinutes} min · {formatDistance(route.distanceMeters)}
-          </span>
-        </div>
+          </div>)}
+        </div>}
         {!isOnline && (
           <div className="small mt-2 pt-2 border-top border-light border-opacity-25" role="status">
             Offline — keeping loaded step-by-step text directions from this session (recalculation requires a connection).
@@ -139,12 +146,12 @@ export function NavigationPanel({
       </div>
 
       {/* Route Deviation Detection Alert (v2: > 40m for 3 consecutive readings) */}
-      {isDeviated && (
+      {!completed && isDeviated && (
         <div className="gm-deviation-card shadow-lg mt-2" role="alert">
           <div className="d-flex align-items-start gap-2">
             <GpsOffRoundedIcon className="text-warning flex-shrink-0 mt-1" />
             <div className="flex-grow-1">
-              <div className="fw-semibold small">Off-route detected (&gt; 40 m · 3/3 readings)</div>
+              <div className="fw-semibold small">You are off route</div>
               <div className="small gm-muted mt-1">
                 Position moved away from {route.name}. Recalculate or return to the highlighted walkway.
               </div>
@@ -173,6 +180,7 @@ export function NavigationPanel({
                 {promptObstacle.obstacle.pathContext && `${PATH_CONTEXT_LABELS[promptObstacle.obstacle.pathContext]} · `}
                 {IMPACT_LABELS[promptObstacle.challenge]} · {TRUST_LABELS[promptObstacle.trustStatus]}. Is it still there?
               </div>
+              <div className="small fw-semibold">Confirming as {confirmationProfile}</div>
               <div className="d-flex gap-1 mt-2 flex-wrap">
                 <button
                   type="button"
@@ -201,36 +209,21 @@ export function NavigationPanel({
         </div>
       )}
 
-      {/* Bottom Controls Card: Step Controls + Feedback Loop "Cannot Pass" + Deviation Simulator */}
+      {/* Keep manual steps available when GPS is unreliable. */}
       <div className="gm-nav-footer shadow-lg mt-2">
-        <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
-          <button
-            type="button"
-            className="btn btn-sm gm-btn-subtle rounded-pill px-3"
-            disabled={stepIndex === 0}
-            onClick={onPrevStep}
-          >
-            Back
-          </button>
-
-          {completed ? (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm rounded-pill px-4 fw-semibold flex-grow-1"
-              onClick={onExit}
-            >
-              Finish &amp; return
-            </button>
-          ) : (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm rounded-pill px-3 fw-semibold flex-grow-1 d-flex align-items-center justify-content-center gap-1"
+        {completed ? (
+          <button type="button" className="btn btn-primary w-100 rounded-pill" onClick={onExit}>Finish</button>
+        ) : <>
+          <div className="d-flex align-items-center justify-content-between gap-2 mb-2">
+            {stepIndex > 0 && <button type="button" className="btn btn-sm gm-btn-subtle rounded-pill px-3" onClick={onPrevStep}>
+              Back
+            </button>}
+            <button type="button" className="btn btn-primary btn-sm rounded-pill fw-semibold flex-grow-1"
               onClick={onNextStep}
             >
-              {stepIndex === route.steps.length - 1 ? 'Arrive' : 'Next step'}
+              {stepIndex === route.steps.length - 1 ? 'Arrived' : 'Next step'}
               <ArrowForwardRoundedIcon sx={{ fontSize: 16 }} />
             </button>
-          )}
 
           <button
             type="button"
@@ -238,7 +231,7 @@ export function NavigationPanel({
             aria-label="Exit navigation"
             onClick={onExit}
           >
-            <CloseRoundedIcon sx={{ fontSize: 16 }} /> Exit
+            <CloseRoundedIcon sx={{ fontSize: 16 }} /> End
           </button>
         </div>
 
@@ -250,11 +243,12 @@ export function NavigationPanel({
             onClick={onCannotPassHere}
           >
             <BlockRoundedIcon sx={{ fontSize: 16 }} />
-            Cannot pass here (Reroute)
+            Cannot pass here
           </button>
 
           {gpsStatus && <span role="status" className="small gm-muted">{gpsStatus}</span>}
         </div>
+        </>}
       </div>
     </aside>
   )

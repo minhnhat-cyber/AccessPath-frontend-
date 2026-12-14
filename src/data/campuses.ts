@@ -4,7 +4,6 @@ import type {
   ObstacleCategory,
   ObstacleTag,
   PathContext,
-  Place,
 } from '../types/accesspath'
 
 export const NEEDS_PROFILES: NeedsProfile[] = [
@@ -75,73 +74,4 @@ export const PATH_CONTEXTS: PathContext[] = [
   'overpass_bridge',
   'indoor_upper_floor',
   'crossing',
-]
-
-export const PLACES: Place[] = [
-  // Hua Mak Campus (Bangkok)
-  {
-    id: 'hm-au-gate',
-    name: 'Assumption University, Hua Mak Campus',
-    shortName: 'AU Hua Mak',
-    subtitle: 'Soi Ramkhamhaeng 24, Hua Mak, Bang Kapi',
-    campus: 'huamak',
-    coords: [13.7534, 100.6279],
-    category: 'campus',
-  },
-  {
-    id: 'hm-sports',
-    name: 'Rajamangala National Stadium / SAT',
-    shortName: 'Hua Mak Sports Complex',
-    subtitle: 'Ramkhamhaeng Rd, Hua Mak, Bangkok',
-    campus: 'huamak',
-    coords: [13.7568, 100.6228],
-    category: 'sports',
-  },
-  {
-    id: 'hm-ram-bus',
-    name: 'Ramkhamhaeng Rd Bus Stop (Soi 24)',
-    shortName: 'Ramkhamhaeng Bus Stop',
-    subtitle: 'Nearest transit stop · Main Road',
-    campus: 'huamak',
-    coords: [13.7586, 100.6254],
-    category: 'transit',
-  },
-  {
-    id: 'hm-abac-plaza',
-    name: 'Hua Mak Soi 24 Footbridge & Plaza',
-    shortName: 'Soi 24 Plaza',
-    subtitle: 'Commercial sidewalk corridor',
-    campus: 'huamak',
-    coords: [13.7547, 100.6263],
-    category: 'landmark',
-  },
-
-  // Suvarnabhumi Campus (Samut Prakan)
-  {
-    id: 'sv-cl-tower',
-    name: 'Cathedral of Learning (CL Building)',
-    shortName: 'CL Building',
-    subtitle: 'Assumption University, Suvarnabhumi Campus',
-    campus: 'suvarnabhumi',
-    coords: [13.6132, 100.8377],
-    category: 'campus',
-  },
-  {
-    id: 'sv-au-mall',
-    name: 'AU Mall & Residence Halls',
-    shortName: 'AU Mall',
-    subtitle: 'Student plaza & accessible walkway',
-    campus: 'suvarnabhumi',
-    coords: [13.6109, 100.8344],
-    category: 'landmark',
-  },
-  {
-    id: 'sv-shuttle-gate',
-    name: 'Suvarnabhumi Main Gate Shuttle Stop',
-    shortName: 'Main Gate Shuttle',
-    subtitle: 'Bang Na-Trad Km. 26 Entrance',
-    campus: 'suvarnabhumi',
-    coords: [13.6085, 100.8392],
-    category: 'transit',
-  },
 ]

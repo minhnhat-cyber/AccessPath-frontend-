@@ -433,8 +433,7 @@ export function buildRoutingScenarios(seed = 20261211) {
  * (impassable, difficult) weight pairs {(2,1), (3,1), (5,1), (10,1)}.
  */
 export function pickSummedScoreRoute(candidates, obstacles, group, weights = { impassable: 3, difficult: 1 }) {
-  const baselineOnly = candidates.filter((c) => c.provider !== 'ors_avoid')
-  const pool = baselineOnly.length ? baselineOnly : candidates
+  const pool = candidates
   const shortest = Math.min(...pool.map((c) => c.distanceMeters))
   const scored = pool.map((route) => {
     let risk = 0
@@ -449,7 +448,7 @@ export function pickSummedScoreRoute(candidates, obstacles, group, weights = { i
     const cost = risk + distancePenalty
     return { route, cost }
   })
-  scored.sort((a, b) => a.cost - b.cost || a.route.distanceMeters - b.route.distanceMeters)
+  scored.sort((a, b) => a.cost - b.cost || a.route.distanceMeters - b.route.distanceMeters || a.route.id.localeCompare(b.route.id))
   return scored[0].route
 }
 
@@ -472,7 +471,6 @@ export function runRoutingBenchmark(seed = 20261211) {
 
   for (const scenario of scenarios) {
     const shortest = [...scenario.candidates]
-      .filter((c) => c.provider !== 'ors_avoid')
       .sort((a, b) => a.distanceMeters - b.distanceMeters)[0]
     const evalResult = evaluateAndRankRoutes(scenario.candidates, scenario.obstacles, scenario.group, true)
     const recommended = evalResult.routes.find((r) => r.isRecommended)

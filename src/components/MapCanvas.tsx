@@ -1,18 +1,10 @@
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { useEffect, useEffectEvent, useMemo, useRef } from 'react'
 import L from 'leaflet'
-import AddRoundedIcon from '@mui/icons-material/AddRounded'
-import RemoveRoundedIcon from '@mui/icons-material/RemoveRounded'
-import MyLocationRoundedIcon from '@mui/icons-material/MyLocationRounded'
-import LayersRoundedIcon from '@mui/icons-material/LayersRounded'
-import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
-import WarningAmberRoundedIcon from '@mui/icons-material/WarningAmberRounded'
-import PlaceRoundedIcon from '@mui/icons-material/PlaceRounded'
 import AddLocationAltRoundedIcon from '@mui/icons-material/AddLocationAltRounded'
 import { CAMPUSES } from '../data/campuses'
 import { sanitizeLeafletMapData } from '../engine/mapCompliance'
 import { computeChallenge, computeTrust } from '../engine/routeEvaluator'
-import { useOsmAccessibility } from '../hooks/useOsmAccessibility'
-import { OsmLayerControl } from './OsmLayerControl'
+import type { OsmFeature } from '../hooks/useOsmAccessibility'
 import type {
   CampusId,
   EvaluatedRoute,
@@ -28,7 +20,11 @@ export interface MapCanvasProps {
   campus: CampusId
   theme: 'light' | 'dark'
   mapLayer: MapLayerType
-  onMapLayerChange: (layer: MapLayerType) => void
+  campusFocus: number
+  location: LatLng | null
+  showTraffy: boolean
+  osmFeatures?: OsmFeature[]
+  onOsmSelect: (feature: OsmFeature) => void
   places: Place[]
   obstacles: Obstacle[]
   needsGroup: NeedsGroupId
@@ -42,15 +38,14 @@ export interface MapCanvasProps {
   navStepIndex: number
   navDeviated: boolean
   pickLocationMode: boolean
+  customPickerPrompt?: boolean
   pickedCoords: LatLng | null
   showObstacles: boolean
-  onToggleObstacles: () => void
   onSelectRoute: (routeId: string) => void
   onSelectObstacle: (obstacleId: string) => void
   onSelectPlace: (place: Place) => void
   onPickCoords: (coords: LatLng) => void
   onOpenReportAt: (coords: LatLng, label?: string) => void
-  onSwitchCampus: (campus: CampusId) => void
 }
 
 const TILE_URLS: Record<MapLayerType, { url: string; attribution: string; maxZoom: number }> = {
@@ -86,7 +81,7 @@ export function MapCanvas({
   campus,
   theme,
   mapLayer,
-  onMapLayerChange,
+  campusFocus, location, osmFeatures, onOsmSelect,
   places,
   obstacles,
   needsGroup,
@@ -99,15 +94,14 @@ export function MapCanvas({
   navStepIndex,
   navDeviated,
   pickLocationMode,
+  customPickerPrompt,
   pickedCoords,
   showObstacles,
-  onToggleObstacles,
   onSelectRoute,
   onSelectObstacle,
   onSelectPlace,
   onPickCoords,
   onOpenReportAt,
-  onSwitchCampus,
 }: MapCanvasProps) {
   const containerRef = useRef<HTMLDivElement | null>(null)
   const mapRef = useRef<L.Map | null>(null)
@@ -118,10 +112,7 @@ export function MapCanvas({
   const navLayerRef = useRef<L.LayerGroup | null>(null)
   const pickerLayerRef = useRef<L.LayerGroup | null>(null)
 
-  const [layersPopoverOpen, setLayersPopoverOpen] = useState(false)
-  const [showLandmarks, setShowLandmarks] = useState(true)
-  const osm = useOsmAccessibility(campus)
-  const selectOsm = useEffectEvent(osm.select)
+  const selectOsm = useEffectEvent(onOsmSelect)
 
   // Hard Google Maps Platform ToS guard: never render Google-sourced routes or places on Leaflet
   const compliant = useMemo(
@@ -155,6 +146,7 @@ export function MapCanvas({
       preferCanvas: false,
     })
 
+    L.control.zoom({ position: 'bottomright' }).addTo(map)
     routesLayerRef.current = L.layerGroup().addTo(map)
     placesLayerRef.current = L.layerGroup().addTo(map)
     obstaclesLayerRef.current = L.layerGroup().addTo(map)
@@ -190,9 +182,9 @@ export function MapCanvas({
 
   useEffect(() => {
     const map = mapRef.current
-    if (!map || !osm.features) return
+    if (!map || !osmFeatures) return
     const group = L.layerGroup().addTo(map)
-    for (const feature of osm.features) {
+    for (const feature of osmFeatures) {
       L.marker(feature.coords, {
         title: `OpenStreetMap: ${feature.name}`,
         icon: L.divIcon({ className: 'gm-osm-marker', html: '<span aria-hidden="true">O</span>', iconSize: [22, 22], iconAnchor: [11, 11] }),
@@ -201,7 +193,7 @@ export function MapCanvas({
         .addTo(group).on('click', () => selectOsm(feature))
     }
     return () => { group.remove() }
-  }, [osm.features])
+  }, [osmFeatures])
 
   // Update tile layer when mapLayer changes
   useEffect(() => {
@@ -224,16 +216,23 @@ export function MapCanvas({
     if (!map) return
     const cfg = CAMPUSES[campus]
     map.flyTo(cfg.center, cfg.zoom, { duration: 0.75 })
-  }, [campus])
+  }, [campus, campusFocus])
+
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !location || navigating) return
+    map.stop().setView(location, 17, { animate: false })
+    const dot = L.circleMarker(location, { radius: 9, fillColor: '#1764cf', color: '#fff',
+      weight: 3, fillOpacity: 1 }).addTo(map).bindTooltip('Your approximate location')
+    return () => { dot.remove() }
+  }, [location, navigating])
 
   // Render campus place pins
   useEffect(() => {
     const group = placesLayerRef.current
     if (!group) return
     group.clearLayers()
-    if (!showLandmarks) return
-
-    const campusPlaces = safePlaces.filter((p) => p.campus === campus)
+    const campusPlaces = safePlaces.filter(p => p.campus === campus)
     for (const place of campusPlaces) {
       const isSelected = place.id === activePlaceId
       const html = `
@@ -252,7 +251,7 @@ export function MapCanvas({
       marker.on('click', () => onSelectPlace(place))
       marker.addTo(group)
     }
-  }, [safePlaces, campus, activePlaceId, showLandmarks, onSelectPlace])
+  }, [safePlaces, campus, activePlaceId, onSelectPlace])
 
   // Render candidate & selected routes + Google Maps-style floating callout pills (non-Google routes only)
   useEffect(() => {
@@ -324,22 +323,19 @@ export function MapCanvas({
         walkingDots.addTo(group)
       }
 
+      if (navigating || !isSelected) continue
+
       // Floating callout badge on route (Google Maps + UI.jpg inspired; NEVER says "Safe")
       const midpoint = getMidpoint(route.polyline)
-      const statusText =
-        totalBlocked > 0
-          ? `${route.impassableConfirmed} confirmed · ${route.impassableUnverified} possible blockers`
-          : route.difficultCount > 0
-            ? `${route.difficultCount} difficult · 0 blocked`
-            : '0 obstacles reported'
+      const statusText = totalBlocked
+        ? [
+            route.impassableConfirmed && `${route.impassableConfirmed} confirmed`,
+            route.impassableUnverified && `${route.impassableUnverified} possible`,
+          ].filter(Boolean).join(' · ') + (totalBlocked === 1 ? ' blocker' : ' blockers')
+        : route.exceedsHardDetourCap ? 'Detour too long'
+          : route.difficultCount > 0 ? `${route.difficultCount} difficult` : 'Access unverified'
 
-      const badgeClass = isSelected
-        ? totalBlocked > 0
-          ? 'gm-route-callout active blocked'
-          : 'gm-route-callout active'
-        : totalBlocked > 0
-          ? 'gm-route-callout blocked'
-          : 'gm-route-callout'
+      const badgeClass = totalBlocked ? 'gm-route-callout active blocked' : 'gm-route-callout active'
 
       const calloutHtml = `
         <div class="${badgeClass}" role="button" aria-label="${route.name}, ${route.durationMinutes} minutes, ${statusText}">
@@ -356,9 +352,9 @@ export function MapCanvas({
           className: 'gm-div-icon',
           html: calloutHtml,
           iconSize: [168, 46],
-          iconAnchor: [84, 52],
+          iconAnchor: [72, 65],
         }),
-        zIndexOffset: isSelected ? 650 : 500,
+        zIndexOffset: 650,
       })
       calloutMarker.on('click', () => onSelectRoute(route.id))
       calloutMarker.addTo(group)
@@ -398,7 +394,7 @@ export function MapCanvas({
       }).addTo(group)
     }
 
-    if (allPoints.length > 1 && !navigating) {
+    if (allPoints.length > 1 && !navigating && !pickLocationMode) {
       const bounds = L.latLngBounds(allPoints)
       const isDesktop = window.innerWidth >= 992
       map.fitBounds(bounds, {
@@ -407,7 +403,7 @@ export function MapCanvas({
         maxZoom: 17,
       })
     }
-  }, [safeRoutes, safeSelectedRouteId, directionsOpen, theme, navigating, onSelectRoute])
+  }, [safeRoutes, safeSelectedRouteId, directionsOpen, theme, navigating, pickLocationMode, onSelectRoute])
 
   // Render obstacle markers
   useEffect(() => {
@@ -445,7 +441,7 @@ export function MapCanvas({
     }
   }, [obstacles, campus, needsGroup, selectedObstacleId, showObstacles, onSelectObstacle])
 
-  // Render live Navigation GPS dot + Route Deviation visual offset
+  // Only display a position puck when a recent GPS fix is available.
   useEffect(() => {
     const map = mapRef.current
     const group = navLayerRef.current
@@ -453,14 +449,13 @@ export function MapCanvas({
     group.clearLayers()
 
     if (!navigating) return
-    const activeRoute = safeRoutes.find((r) => r.id === safeSelectedRouteId) ?? safeRoutes[0]
-    if (!activeRoute || activeRoute.steps.length === 0) return
-
-    const step = activeRoute.steps[Math.min(navStepIndex, activeRoute.steps.length - 1)]
-    const userCoords: LatLng = navDeviated
-      ? [step.coords[0] + 0.00046, step.coords[1] + 0.00038] // ~55m off-route (> 40m threshold)
-      : step.coords
-
+    if (!location) {
+      const route = safeRoutes.find(r => r.id === selectedRouteId)
+      const point = route?.steps[navStepIndex]?.coords
+      if (point) map.panTo(point)
+      return
+    }
+    const userCoords = location
     L.circle(userCoords, {
       radius: navDeviated ? 45 : 18,
       color: navDeviated ? '#f29900' : '#1a73e8',
@@ -480,7 +475,7 @@ export function MapCanvas({
     }).addTo(group)
 
     map.flyTo(userCoords, 17, { duration: 0.55 })
-  }, [navigating, navStepIndex, navDeviated, safeRoutes, safeSelectedRouteId])
+  }, [navigating, location, navStepIndex, navDeviated, safeRoutes, selectedRouteId])
 
   // Render picked pin when user is selecting coordinates for a report
   useEffect(() => {
@@ -500,13 +495,6 @@ export function MapCanvas({
     }).addTo(group)
   }, [pickedCoords])
 
-  function handleRecenter() {
-    const map = mapRef.current
-    if (!map) return
-    const cfg = CAMPUSES[campus]
-    map.flyTo(cfg.center, cfg.zoom, { duration: 0.6 })
-  }
-
   return (
     <div className={`gm-map-wrapper ${pickLocationMode ? 'picking-mode' : ''}`}>
       <div
@@ -516,153 +504,16 @@ export function MapCanvas({
         aria-label={`Interactive AccessPath map of ${CAMPUSES[campus].name}`}
       />
 
-      {pickLocationMode && (
+      {pickLocationMode && !customPickerPrompt && (
         <div className="gm-pick-banner shadow-sm" role="status">
           <AddLocationAltRoundedIcon fontSize="small" />
           <span>Click anywhere on the map to set the obstacle location</span>
         </div>
       )}
 
-      {!pickLocationMode && compliant.strippedGoogleRoutes > 0 && (
-        <div className="gm-pick-banner shadow-sm" role="status">
-          <span>
-            Fallback OSM map active: Google-sourced routes are hidden for ToS compliance. Showing non-Google routes &amp; AccessPath obstacles only.
-          </span>
-        </div>
-      )}
-
-      {/* Bottom-left Google Maps-style Layers Square Control */}
-      <div className="gm-layers-dock">
-        {layersPopoverOpen && (
-          <div className="gm-layers-popover shadow-lg" role="dialog" aria-label="Map layers">
-            <div className="d-flex align-items-center justify-content-between mb-2">
-              <span className="fw-semibold small">Map type &amp; overlays</span>
-              <button
-                type="button"
-                className="btn btn-sm gm-icon-btn-xs"
-                aria-label="Close layers menu"
-                onClick={() => setLayersPopoverOpen(false)}
-              >
-                <CloseRoundedIcon fontSize="small" />
-              </button>
-            </div>
-            <div className="gm-layer-grid mb-2">
-              {(
-                [
-                  { id: 'default', label: 'Default', cls: 'thumb-light' },
-                  { id: 'dark', label: 'Night', cls: 'thumb-dark' },
-                  { id: 'satellite', label: 'Satellite', cls: 'thumb-sat' },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`gm-layer-option ${mapLayer === item.id ? 'active' : ''}`}
-                  onClick={() => onMapLayerChange(item.id)}
-                >
-                  <span className={`gm-layer-thumb ${item.cls}`} />
-                  <span>{item.label}</span>
-                </button>
-              ))}
-            </div>
-            <hr className="my-2 opacity-25" />
-            <div className="d-flex flex-column gap-1">
-              <button
-                type="button"
-                className={`gm-overlay-toggle ${showObstacles ? 'active' : ''}`}
-                onClick={onToggleObstacles}
-              >
-                <WarningAmberRoundedIcon fontSize="small" />
-                <span>Obstacle markers</span>
-                <span className="ms-auto badge rounded-pill">
-                  {showObstacles ? 'On' : 'Off'}
-                </span>
-              </button>
-              <button
-                type="button"
-                className={`gm-overlay-toggle ${showLandmarks ? 'active' : ''}`}
-                onClick={() => setShowLandmarks((v) => !v)}
-              >
-                <PlaceRoundedIcon fontSize="small" />
-                <span>Campus landmarks</span>
-                <span className="ms-auto badge rounded-pill">
-                  {showLandmarks ? 'On' : 'Off'}
-                </span>
-              </button>
-            </div>
-          </div>
-        )}
-
-        <button
-          type="button"
-          className={`gm-layers-square shadow ${layersPopoverOpen ? 'active' : ''}`}
-          aria-expanded={layersPopoverOpen}
-          aria-label="Map layers"
-          onClick={() => setLayersPopoverOpen((v) => !v)}
-        >
-          <span className={`gm-layers-preview thumb-${mapLayer === 'satellite' ? 'sat' : mapLayer === 'dark' ? 'dark' : 'light'}`} />
-          <span className="gm-layers-label">
-            <LayersRoundedIcon sx={{ fontSize: 15 }} /> Layers
-          </span>
-        </button>
-      </div>
-
-      {/* Bottom-right Google Maps-style Floating Controls (Zoom + Recenter + Campus Jump) */}
-      <div className="gm-right-controls">
-        <OsmLayerControl layer={osm} />
-        <div className="gm-campus-switch shadow-sm" role="group" aria-label="Test area campus switcher">
-          <button
-            type="button"
-            className={campus === 'huamak' ? 'active' : ''}
-            onClick={() => onSwitchCampus('huamak')}
-            title="Switch to Assumption University Hua Mak Campus (Bangkok)"
-          >
-            Hua Mak
-          </button>
-          <button
-            type="button"
-            className={campus === 'suvarnabhumi' ? 'active' : ''}
-            onClick={() => onSwitchCampus('suvarnabhumi')}
-            title="Switch to Assumption University Suvarnabhumi Campus (Samut Prakan)"
-          >
-            Suvarnabhumi
-          </button>
-        </div>
-
-        <button
-          type="button"
-          className="gm-ctrl-fab shadow-sm"
-          aria-label="Recenter on campus"
-          title="Recenter map"
-          onClick={handleRecenter}
-        >
-          <MyLocationRoundedIcon fontSize="small" />
-        </button>
-
-        <div className="gm-zoom-stack shadow-sm" role="group" aria-label="Zoom controls">
-          <button
-            type="button"
-            aria-label="Zoom in"
-            title="Zoom in"
-            onClick={() => mapRef.current?.zoomIn()}
-          >
-            <AddRoundedIcon fontSize="small" />
-          </button>
-          <span className="gm-zoom-divider" />
-          <button
-            type="button"
-            aria-label="Zoom out"
-            title="Zoom out"
-            onClick={() => mapRef.current?.zoomOut()}
-          >
-            <RemoveRoundedIcon fontSize="small" />
-          </button>
-        </div>
-      </div>
-
       {/* Clean non-Google attribution strip */}
       <div className="gm-attribution">
-        <span>AccessPath Maps · {CAMPUSES[campus].name} · Map data © OpenStreetMap</span>
+        <span>{CAMPUSES[campus].name} · {TILE_URLS[mapLayer].attribution}</span>
       </div>
     </div>
   )

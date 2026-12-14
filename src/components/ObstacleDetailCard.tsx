@@ -16,6 +16,7 @@ import { NEEDS_PROFILES } from '../data/campuses'
 import {
   computeChallenge,
   computeTrust,
+  freshness,
   IMPACT_LABELS,
   PATH_CONTEXT_LABELS,
   TAG_LABELS,
@@ -25,6 +26,7 @@ import type { NeedsGroupId, Obstacle, Place } from '../types/accesspath'
 import { ProfileIcon } from './SearchOverlay'
 
 interface ObstacleDetailCardProps {
+  confirmationProfile: string
   obstacle: Obstacle | null
   place: Place | null
   needsGroup: NeedsGroupId
@@ -39,6 +41,7 @@ interface ObstacleDetailCardProps {
 }
 
 export function ObstacleDetailCard({
+  confirmationProfile,
   obstacle,
   place,
   needsGroup,
@@ -150,7 +153,7 @@ export function ObstacleDetailCard({
         <div className="d-flex flex-wrap gap-1 mb-3">
           <span className={`gm-trust-pill status-${trust.status}`}>
             {trust.status === 'confirmed' && <VerifiedRoundedIcon sx={{ fontSize: 14 }} />}
-            Obstacle status: {TRUST_LABELS[trust.status]}
+            Obstacle status: {TRUST_LABELS[trust.status]} · {freshness(obstacle)}
           </span>
           <span className="gm-meta-pill">
             <ScheduleRoundedIcon sx={{ fontSize: 13 }} />
@@ -217,13 +220,14 @@ export function ObstacleDetailCard({
         {/* Active Confirmation Prompt (v2) */}
         <div className="gm-section-box mb-3">
           <div className="d-flex align-items-center justify-content-between mb-1">
-            <span className="gm-mini-heading">Priority 2 · Active confirmation</span>
+            <span className="gm-mini-heading">Is it still there?</span>
             <span className="small gm-muted">
               Still there: {obstacle.stillThereCount} · Cleared: {obstacle.clearedCount}
             </span>
           </div>
           <p className="small gm-muted mb-2">
-            Have you passed this location? Confirming updates trust without hiding challenge impact.
+              <span className="d-block small fw-semibold">Confirming as {confirmationProfile}</span>
+            Choose what you saw when you passed this spot.
           </p>
           <div className="d-flex gap-2 flex-wrap">
             <button
@@ -274,6 +278,7 @@ export function ObstacleDetailCard({
                 <div className="d-flex justify-content-between small mb-1">
                   <span className="fw-semibold">
                     {rep.reporterName}
+                    {rep.inactive ? ' · Previous cycle' : rep.stale ? ' · Earlier observation, unverified' : ''}
                     {rep.reporterGroup && (
                       <span className="ms-1 badge rounded-pill text-bg-secondary fw-normal">
                         {rep.reporterGroup}

@@ -11,6 +11,7 @@ import type {
   ObstacleCategory,
   ObstacleTag,
   PathContext,
+  Passage,
   RouteEvaluationResult,
   TrustStatus,
 } from '../types/accesspath'
@@ -174,13 +175,25 @@ export function computeChallenge(obstacle: Obstacle, group: NeedsGroupId): Impac
  * - Permanent obstacles NEVER auto-remove (flagged for admin review after >= K cleared).
  * - Temporary obstacles archive when cleared >= max(2, stillThere) AND (if impassable, >= 1 cleared from affected group).
  */
-export function computeTrust(obstacle: Obstacle, group: NeedsGroupId): {
+export function freshness(obstacle: Obstacle, now = Date.now()) {
+  if (obstacle.archived) return 'archived'
+  if (obstacle.duration === 'permanent') return 'fresh'
+  if (obstacle.expired) return 'expired'
+  const age = now - Date.parse(obstacle.observedAt ?? '')
+  const hours = obstacle.type === 'Sidewalk obstruction / vendor' ? 24
+    : obstacle.type === 'Construction / roadwork' ? 168 : 72
+  const fraction = age / (hours * 3600000)
+  return fraction >= 1 ? 'expired' : fraction >= 0.5 ? 'aging' : 'fresh'
+}
+
+export function computeTrust(obstacle: Obstacle, group: NeedsGroupId, now = Date.now()): {
   status: TrustStatus
   distinctReporters: number
   trustScore: number
   needsAdminRemovalReview: boolean
 } {
-  const activeReports = obstacle.reports.filter(report => !report.inactive)
+  const age = freshness(obstacle, now)
+  const activeReports = obstacle.reports.filter(report => !report.inactive && !report.stale)
   const uniqueReporters = new Set(activeReports.map((r) => r.reporterId))
   const distinctReporters = uniqueReporters.size
   const hasPhoto = activeReports.some((r) => Boolean(r.photo))
@@ -193,7 +206,8 @@ export function computeTrust(obstacle: Obstacle, group: NeedsGroupId): {
     (hasPhoto ? 1 : 0) +
     (obstacle.adminVerified ? 2 : 0)
 
-  const trustScore = Math.max(0, positiveSignals - obstacle.clearedCount)
+  const trustScore = age === 'expired' || age === 'archived' ? 0
+    : Math.max(0, positiveSignals - obstacle.clearedCount) * (age === 'aging' ? 0.5 : 1)
 
   // Check removal rule for temporary obstacles
   const clearedThreshold = Math.max(2, obstacle.stillThereCount)
@@ -217,7 +231,7 @@ export function computeTrust(obstacle: Obstacle, group: NeedsGroupId): {
   const needsAdminRemovalReview =
     obstacle.duration === 'permanent' && obstacle.clearedCount >= PERMANENT_ADMIN_CLEAR_K
 
-  if (obstacle.expired || needsAdminRemovalReview || (obstacle.clearedCount > 0 && obstacle.clearedCount >= distinctReporters)) {
+  if (age === 'expired' || needsAdminRemovalReview || (obstacle.clearedCount > 0 && obstacle.clearedCount >= distinctReporters)) {
     return {
       status: 'needs_recheck',
       distinctReporters,
@@ -304,7 +318,54 @@ export function buildRouteExplanation(
   return `Reported impassable points (${route.impassableConfirmed} confirmed, ${route.impassableUnverified} unverified) among candidate routes for ${groupText}.`
 }
 
+// Project short, explicitly reported straight sections onto the route. Reject
+// ambiguous parallel paths and turns, then union intervals before rounding.
+function passageCoverage(candidates: CandidateRoute[], passages: Passage[], group: NeedsGroupId, now: number) {
+  const intervals = new Map<CandidateRoute, Array<[number, number, number]>>()
+  for (const p of passages) {
+    const days = (now - Date.parse(p.observedAt)) / 86400000
+    const length = haversineMeters(p.start, p.end)
+    if (p.group !== group || !(days >= 0 && days < 7) || length < 9.99 || length > 100.1) continue
+    const midpoint: LatLng = [(p.start[0]+p.end[0])/2, (p.start[1]+p.end[1])/2]
+    const matches: Array<{ c: CandidateRoute; start: number; end: number; nearest: LatLng }> = []
+    for (const c of candidates) {
+      if (c.campus !== p.campus) continue
+      const [a, mid, b] = [p.start, midpoint, p.end].map(point => pointToPolylineDistance(point, c.polyline))
+      const start = Math.min(a.progress, b.progress), end = Math.max(a.progress, b.progress)
+      if (Math.max(a.distance, mid.distance, b.distance) > 4 || mid.progress < start || mid.progress > end
+        || Math.abs(end - start - length) > length * 0.1) continue
+      matches.push({ c, start, end, nearest: mid.nearest })
+    }
+    if (matches.some(m => haversineMeters(m.nearest, matches[0].nearest) > 1)) continue
+    for (const { c, start, end } of matches) {
+      const list = intervals.get(c) ?? []
+      list.push([start, end, days >= 3.5 ? 0.5 : 1])
+      intervals.set(c, list)
+    }
+  }
+  const percentages = new Map<CandidateRoute, number>()
+  for (const [route, list] of intervals) {
+    const union = (minWeight: number) => {
+      let total = 0, last = 0
+      for (const [start, end, weight] of list) {
+        if (weight < minWeight) continue
+        total += Math.max(0, end - Math.max(start, last))
+        last = Math.max(last, end)
+      }
+      return total
+    }
+    list.sort((a,b) => a[0]-b[0])
+    const length = route.polyline.slice(1).reduce((sum, p, i) => sum + haversineMeters(route.polyline[i], p), 0)
+    // The first half counts any evidence, the second only recent evidence.
+    percentages.set(route, Math.min(100, Math.round(50 * (union(0.5) + union(1)) / length)))
+  }
+  return percentages
+}
+
 export interface RouteEvaluationOptions {
+  passages?: Passage[]
+  preferCoverage?: boolean
+  now?: number
   routeBufferMeters?: number
   lengthRatioLimit?: number
   maxHardDetourRatio?: number
@@ -317,6 +378,8 @@ export function evaluateAndRankRoutes(
   enableAvoidanceFallback = true,
   options: RouteEvaluationOptions = {}
 ): RouteEvaluationResult {
+  const now = options.now ?? Date.now()
+  const coverage = passageCoverage(candidates, options.passages ?? [], group, now)
   const routeBufferMeters = options.routeBufferMeters ?? ROUTE_BUFFER_METERS
   const lengthRatioLimit = options.lengthRatioLimit ?? LENGTH_RATIO_LIMIT
   const maxHardDetourRatio = options.maxHardDetourRatio ?? MAX_HARD_DETOUR_RATIO
@@ -350,7 +413,7 @@ export function evaluateAndRankRoutes(
 
     for (const obstacle of obstacles) {
       if (obstacle.campus !== candidate.campus) continue
-      const trust = computeTrust(obstacle, group)
+      const trust = computeTrust(obstacle, group, now)
       if (trust.status === 'removed') continue
 
       const nearby = pathMatches.get(obstacle)!
@@ -364,7 +427,7 @@ export function evaluateAndRankRoutes(
           challenge,
           ambiguousPath,
           trustStatus: challenge === 'impassable' && trust.status === 'confirmed'
-            && (ambiguousPath || blockerVotes(obstacle.reports, group) < 2) ? 'unverified' : trust.status,
+            && (ambiguousPath || blockerVotes(obstacle.reports.filter(r => !r.stale), group) < 2) ? 'unverified' : trust.status,
           distinctReporters: trust.distinctReporters,
           trustScore: trust.trustScore,
           distanceToRouteMeters: Math.round(distance),
@@ -383,6 +446,7 @@ export function evaluateAndRankRoutes(
       (m) => m.challenge === 'impassable' && m.trustStatus !== 'confirmed'
     ).length
     const difficultCount = matchedObstacles.filter((m) => m.challenge === 'difficult').length
+    const coveragePercent = coverage.get(candidate) ?? 0
     const lengthRatio = shortestDistance > 0 ? candidate.distanceMeters / shortestDistance : 1
     const withinLengthLimit = lengthRatio <= lengthRatioLimit
     const exceedsHardDetourCap = lengthRatio > maxHardDetourRatio
@@ -393,6 +457,8 @@ export function evaluateAndRankRoutes(
       impassableConfirmed,
       impassableUnverified,
       difficultCount,
+      coveragePercent,
+      coverageBand: Math.floor(coveragePercent / 20),
       withinLengthLimit,
       exceedsHardDetourCap,
       lengthRatio,
@@ -424,7 +490,8 @@ export function evaluateAndRankRoutes(
   // 3) Within hard detour cap (<= 2.5x) before routes exceeding hard detour cap
   // 4) Within soft length limit (<= 1.5x)
   // 5) Difficult obstacles
-  // 6) Shorter distance within the eligible pool
+  // Coverage breaks distance ties by default. Only an explicit preference
+  // places it before distance. Neither policy overrides barriers or caps.
   const sorted = [...pool].sort((a, b) => {
     if (a.impassableConfirmed !== b.impassableConfirmed) {
       return a.impassableConfirmed - b.impassableConfirmed
@@ -439,7 +506,9 @@ export function evaluateAndRankRoutes(
     if (a.difficultCount !== b.difficultCount) {
       return a.difficultCount - b.difficultCount
     }
-    return a.distanceMeters - b.distanceMeters
+    if (!options.preferCoverage && a.distanceMeters !== b.distanceMeters) return a.distanceMeters - b.distanceMeters
+    if (a.coverageBand !== b.coverageBand) return b.coverageBand - a.coverageBand
+    return a.distanceMeters - b.distanceMeters || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
   })
 
   const noSuitableRoute = !sorted.some(
@@ -451,7 +520,13 @@ export function evaluateAndRankRoutes(
     rank: idx + 1,
     isRecommended: idx === 0 && !noSuitableRoute,
     isFallbackOnly: idx === 0 && noSuitableRoute,
-    explanation: buildRouteExplanation(route, sorted, group, noSuitableRoute),
+    explanation: buildRouteExplanation(route, sorted, group, noSuitableRoute)
+      + (idx === 0 && !noSuitableRoute && sorted.some(other =>
+        other.impassableConfirmed + other.impassableUnverified === 0 &&
+        route.withinLengthLimit === other.withinLengthLimit && !other.exceedsHardDetourCap &&
+        (options.preferCoverage || route.distanceMeters === other.distanceMeters) &&
+        route.difficultCount === other.difficultCount && route.coverageBand > other.coverageBand)
+        ? ' Recent passage reports for this profile cover more of this route than an otherwise comparable option.' : ''),
   }))
 
   return {

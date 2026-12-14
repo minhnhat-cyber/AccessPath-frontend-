@@ -45,9 +45,8 @@ describe('Synthetic Hua Mak multi-segment benchmark & sensitivity analysis', () 
     }
     // Higher blocker weight lowers summed-score blocked rate (non-strawman comparison)
     assert.ok(report.overall.summed2_1Rate >= report.overall.summed10_1Rate)
-    // AccessPath still achieves lower blocked rate on recommended routes than shortest and all 4 additive weights
-    assert.ok(report.overall.accessPathBlockedRateOnRecommended < report.overall.shortestBlockedRate)
-    assert.ok(report.overall.accessPathBlockedRateOnRecommended < report.overall.summed10_1Rate)
+    // Never compare a conditional rate on selected cases to an unconditional rate.
+    assert.equal(report.overall.accessPathRecommended + report.overall.accessPathAbstained, 108)
     // Honest failure modes & trade-offs are non-zero (cold-start hidden blockers, GPS drift, hard cap abstentions, false detours)
     assert.ok(report.overall.accessPathRecommendedBlocked > 0)
     assert.equal(report.overall.hardCapAbstained, 9)

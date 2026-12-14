@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useEffectEvent, useMemo, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   CAMPUSES,
-  PLACES,
+  NEEDS_PROFILES,
 } from './data/campuses'
 import {
   computeTrust,
@@ -15,6 +15,9 @@ import {
 import { useVoiceGuidance } from './hooks/useVoiceGuidance'
 import { useLiveRoutes } from './hooks/useLiveRoutes'
 import { mergeRemote, useObstacleDatabase } from './hooks/useObstacleDatabase'
+import { useOsmAccessibility } from './hooks/useOsmAccessibility'
+import { usePassages } from './hooks/usePassages'
+import { automaticDetour, needsReview } from './engine/navigation'
 import type { Account } from './components/AccountPanel'
 import { GoogleMapCanvas } from './components/GoogleMapCanvas'
 import type { MapLayerType } from './components/MapCanvas'
@@ -82,15 +85,22 @@ export default function App() {
   const [theme, setTheme] = useState<'light' | 'dark'>('light')
   const [mapLayer, setMapLayer] = useState<MapLayerType>('default')
   const [campus, setCampus] = useState<CampusId>('huamak')
+  const { passages, now, notice, submit: submitPassage } = usePassages(campus)
+  const [section, setSection] = useState<LatLng[] | null>(null)
+  const [savingSection, setSavingSection] = useState(false)
+  const [sectionError, setSectionError] = useState('')
+  const [preferCoverage, setPreferCoverage] = useState(false)
   const [needsGroup, setNeedsGroup] = useState<NeedsGroupId>('wheelchair')
 
   const [originId, setOriginId] = useState('')
   const [destinationId, setDestinationId] = useState('')
+  const [routePins, setRoutePins] = useState<Place[]>([])
   const [googlePlaces, setGooglePlaces] = useState<Place[]>([])
-  const routePlaces = useMemo(() => [...PLACES, ...googlePlaces], [googlePlaces])
+  const routePlaces = useMemo(() => [...googlePlaces, ...routePins], [googlePlaces, routePins])
 
   const [obstacles, setObstacles] = useState<Obstacle[]>(loadStoredObstacles)
   const [account, setAccount] = useState<Account | null>(null)
+  const confirmationProfile = NEEDS_PROFILES.find(p => p.id === account?.accessibilityGroup)?.label ?? 'Choose in Account'
   const obstacleSyncStatus = useObstacleDatabase(obstacles, setObstacles, account?.id, isLocalReporter)
   useEffect(() => {
     const request = new AbortController()
@@ -102,6 +112,14 @@ export default function App() {
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('all')
   const [showObstacles, setShowObstacles] = useState<boolean>(true)
 
+  const osm = useOsmAccessibility(campus)
+  const [showTraffy, setShowTraffy] = useState(false)
+  const [campusFocus, setCampusFocus] = useState(0)
+  const [location, setLocation] = useState<LatLng | null>(null)
+  const [locating, setLocating] = useState(false)
+  const locationRequest = useRef(0)
+
+  const [pinTarget, setPinTarget] = useState<'origin' | 'destination' | null>(null)
   const [directionsOpen, setDirectionsOpen] = useState<boolean>(false)
   const [compareValhalla, setCompareValhalla] = useState(false)
   const [panelCollapsed, setPanelCollapsed] = useState<boolean>(false)
@@ -112,6 +130,7 @@ export default function App() {
   const [detailFeedback, setDetailFeedback] = useState<string | null>(null)
 
   // Turn-by-turn navigation state
+  const [approvedRisk, setApprovedRisk] = useState(false)
   const [navigating, setNavigating] = useState<boolean>(false)
   const [navStepIndex, setNavStepIndex] = useState<number>(0)
   const [deviationReadings, setDeviationReadings] = useState<number>(0)
@@ -127,7 +146,7 @@ export default function App() {
   const [reportLocationName, setReportLocationName] = useState<string>('Assumption University, Hua Mak')
 
   // Side drawer & toast
-  const [drawerState, setDrawerState] = useState<{ open: boolean; tab: 'menu' | 'reports' }>({
+  const [drawerState, setDrawerState] = useState<{ open: boolean; tab: 'menu' | 'reports' | 'layers' | 'account' }>({
     open: false,
     tab: 'menu',
   })
@@ -182,8 +201,8 @@ export default function App() {
     origin, destination, needsGroup, undefined, true)
   const comparisonRoute = comparison.routes[0]
   const baseline = useMemo(
-    () => evaluateAndRankRoutes(baseRoutes.routes, obstacles, needsGroup, false),
-    [baseRoutes.routes, obstacles, needsGroup],
+    () => evaluateAndRankRoutes(baseRoutes.routes, obstacles, needsGroup, false, { now }),
+    [baseRoutes.routes, obstacles, needsGroup, now],
   )
   const blockedCoordinates = baseline.allRoutesHaveImpassable
     ? [...new Map(baseline.routes.flatMap((route) => route.matchedObstacles)
@@ -194,43 +213,44 @@ export default function App() {
     origin, destination, needsGroup, blockedCoordinates)
   const candidates = useMemo(() => [...baseRoutes.routes, ...avoidance.routes], [baseRoutes.routes, avoidance.routes])
   const evaluation = useMemo(
-    () => evaluateAndRankRoutes(candidates, obstacles, needsGroup, true),
-    [candidates, obstacles, needsGroup]
+    () => evaluateAndRankRoutes(candidates, obstacles, needsGroup, true, { passages, now, preferCoverage }),
+    [candidates, obstacles, needsGroup, passages, now, preferCoverage]
   )
   const sessionFallbackEvaluation = useMemo(
     () =>
       baseRoutes.lastGoodRoutes.length > 0
-        ? evaluateAndRankRoutes(baseRoutes.lastGoodRoutes, obstacles, needsGroup, false)
+        ? evaluateAndRankRoutes(baseRoutes.lastGoodRoutes, obstacles, needsGroup, false, { passages, now, preferCoverage })
         : null,
-    [baseRoutes.lastGoodRoutes, obstacles, needsGroup]
+    [baseRoutes.lastGoodRoutes, obstacles, needsGroup, passages, now, preferCoverage]
   )
   const sessionFallbackRoute = sessionFallbackEvaluation?.routes[0] ?? null
 
   // Keep selectedRouteId valid and default to highest-ranked route
   const effectiveRouteId = useMemo(() => {
+    if (navigating) return selectedRouteId
     if (selectedRouteId && evaluation.routes.some((r) => r.id === selectedRouteId)) {
       return selectedRouteId
     }
     return evaluation.routes[0]?.id ?? null
-  }, [evaluation.routes, selectedRouteId])
+  }, [evaluation.routes, selectedRouteId, navigating])
 
   const activeRoute = useMemo(
-    () => evaluation.routes.find((r) => r.id === effectiveRouteId) ?? evaluation.routes[0] ?? null,
+    () => evaluation.routes.find((r) => r.id === effectiveRouteId) ?? null,
     [evaluation.routes, effectiveRouteId]
   )
 
-  // Filtered obstacles for map display (when category chip is active)
+  // Never inherit the first candidate when a live route disappears.
+  const pauseNavigation = useEffectEvent(() => pauseForReview('Route changed. Review the available options before restarting.'))
+  useEffect(() => {
+    if (navigating && (!activeRoute?.steps.length || (!approvedRisk && needsReview(activeRoute)))) pauseNavigation()
+  }, [navigating, activeRoute, approvedRisk])
+
+  // Layer filters affect markers only. Ranking always uses all obstacles.
   const visibleObstacles = useMemo(() => {
     return obstacles.filter((obs) => !obs.id.startsWith('test-algorithm-')
       && computeTrust(obs, needsGroup).status !== 'removed'
       && (activeCategoryFilter === 'all' || obs.type === activeCategoryFilter))
   }, [obstacles, activeCategoryFilter, needsGroup])
-
-  const activeObstacleCount = useMemo(() => {
-    return obstacles.filter(
-      (obs) => obs.campus === campus && computeTrust(obs, needsGroup).status !== 'removed'
-    ).length
-  }, [obstacles, campus, needsGroup])
 
   const selectedObstacle = useMemo(
     () => obstacles.find((obs) => obs.id === selectedObstacleId) ?? null,
@@ -312,7 +332,35 @@ export default function App() {
     if (nextLayer === 'default') setTheme('light')
   }
 
+  function clearLocation() {
+    locationRequest.current++
+    setLocating(false)
+    setLocation(null)
+  }
+
+  function locate() {
+    if (!navigator.geolocation) return showToast('Location is unavailable on this device.')
+    const request = ++locationRequest.current
+    setLocating(true)
+    setLocation(null)
+    navigator.geolocation.getCurrentPosition(({ coords }) => {
+      if (request !== locationRequest.current) return
+      setLocating(false)
+      setSelectedPlace(null)
+      setSelectedObstacleId(null)
+      setLocation([coords.latitude, coords.longitude])
+      showToast(`Approximate location · accuracy ${Math.ceil(coords.accuracy)} m`)
+    }, () => {
+      if (request !== locationRequest.current) return
+      setLocating(false)
+      showToast('Could not locate you. Check location permissions and try again.')
+    }, { enableHighAccuracy: true, timeout: 10000, maximumAge: 0 })
+  }
+
   function handleSwitchCampus(nextCampus: CampusId) {
+    clearLocation()
+    setCampusFocus(value => value + 1)
+    setSection(null)
     setRerouteOrigin(null)
     setGpsPosition(null)
     setCampus(nextCampus)
@@ -333,6 +381,8 @@ export default function App() {
   }
 
   function handleOpenDirections(destinationPlace?: Place) {
+    clearLocation()
+    setToast(null)
     setRerouteOrigin(null)
     if (destinationPlace) {
       if (destinationPlace.campus !== campus) {
@@ -350,6 +400,7 @@ export default function App() {
   }
 
   function handleSelectPlace(place: Place) {
+    clearLocation()
     if (place.campus !== campus) setCampus(place.campus)
     setSelectedObstacleId(null)
     setSelectedPlace(place)
@@ -357,6 +408,7 @@ export default function App() {
   }
 
   function handleSelectObstacle(obstacleId: string) {
+    clearLocation()
     setSelectedPlace(null)
     setSelectedObstacleId(obstacleId)
     setDetailFeedback(null)
@@ -364,6 +416,12 @@ export default function App() {
 
   function handleStartNavigation() {
     if (!activeRoute?.steps.length) return
+    if (needsReview(activeRoute) && !window.confirm(
+      `${activeRoute.name} has ${activeRoute.impassableConfirmed + activeRoute.impassableUnverified} reported blockers and is ${activeRoute.lengthRatio.toFixed(2)}× the shortest route. ${activeRoute.explanation} Start anyway?`
+    )) return
+    setToast(null)
+    setApprovedRisk(needsReview(activeRoute))
+    setSelectedRouteId(activeRoute.id)
     setNavigating(true)
     setGpsStatus(navigator.geolocation ? 'Waiting for GPS…' : 'Location unavailable. You can follow the steps manually.')
     setNavStepIndex(0)
@@ -400,6 +458,16 @@ export default function App() {
     voice.speak(activeRoute.steps[prev].instruction)
   }
 
+  function pauseForReview(message: string) {
+    voice.stop()
+    setNavigating(false)
+    setDirectionsOpen(true)
+    setPanelCollapsed(false)
+    setGpsPosition(null)
+    showToast(message)
+    voice.speak(message)
+  }
+
   function handleExitNavigation() {
     voice.stop()
     setNavigating(false)
@@ -421,17 +489,23 @@ export default function App() {
 
   function requireAccount() {
     if (account) return account
-    setDrawerState({ open: true, tab: 'menu' })
+    setDrawerState({ open: true, tab: 'account' })
     showToast('Sign in to submit or confirm a report.')
     return null
   }
 
   async function changeObstacle(id: string, action: 'still_there' | 'cleared' | 'verify' | 'archive') {
-    if (!requireAccount()) return false
+    const voter = requireAccount()
+    if (!voter) return false
+    if ((action === 'still_there' || action === 'cleared') && !voter.accessibilityGroup) {
+      setDrawerState({ open: true, tab: 'account' })
+      showToast('Choose your confirmation profile first.')
+      return false
+    }
     try {
       const response = await fetch('/api/obstacles', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id, action, group: needsGroup }),
+        body: JSON.stringify({ id, action }),
       })
       const result = await response.json() as { obstacle?: Obstacle; error?: string }
       if (!response.ok || !result.obstacle) throw new Error(result.error ?? 'Update unavailable.')
@@ -458,6 +532,9 @@ export default function App() {
     const reporter = requireAccount()
     if (!reporter) return
     if (!gpsPosition) {
+      setSelectedRouteId(null)
+      pauseForReview('Choose the blocked location before continuing.')
+      setDirectionsOpen(false)
       setPickLocationMode(true)
       showToast('Select the blocked location on the map to report it.')
       return
@@ -474,7 +551,7 @@ export default function App() {
       id: `rep-${crypto.randomUUID()}`,
       reporterId: reporter.id,
       reporterName: reporter.name,
-      reporterGroup: needsGroup,
+      reporterGroup: reporter.accessibilityGroup,
       reportedGroups: [needsGroup],
       timestamp: new Date().toISOString(),
       impacts: {
@@ -520,10 +597,12 @@ export default function App() {
     setObstacles(nextObstacles)
 
     // Re-evaluate immediately using v2 engine (Step 2 -> Step 5 ORS avoidance!)
-    const reEval = evaluateAndRankRoutes(candidates, nextObstacles, needsGroup, true)
-    const bestNew = reEval.routes[0]
+    // Old avoidance geometry predates this report. Only consider current base routes.
+    const reEval = evaluateAndRankRoutes(baseRoutes.routes, nextObstacles, needsGroup, false, { passages, now, preferCoverage })
+    const bestNew = automaticDetour(reEval, activeRoute.id)
 
-    if (bestNew && bestNew.id !== activeRoute.id) {
+    if (bestNew) {
+      setApprovedRisk(false)
       setSelectedRouteId(bestNew.id)
       setNavStepIndex(0)
       setDeviationReadings(0)
@@ -531,18 +610,19 @@ export default function App() {
       showToast(msg)
       voice.speak(`Blockage reported. ${msg}`)
     } else {
-      const msg =
-        'Blockage recorded. Checking route options.'
-      showToast(msg)
-      voice.speak(msg)
+      pauseForReview('Blockage recorded. Guidance paused. Review the options before continuing.')
     }
   }
 
   function handleOpenReport(coords?: LatLng, locationLabel?: string) {
     if (!requireAccount()) return
-    const defaultPlace = PLACES.find((p) => p.id === destinationId) ?? PLACES[0]
-    setReportCoords(coords ?? defaultPlace.coords)
-    setReportLocationName(locationLabel ?? defaultPlace.name)
+    clearLocation()
+    if (!coords) {
+      setPickLocationMode(true)
+      return
+    }
+    setReportCoords(coords)
+    setReportLocationName(locationLabel ?? 'Selected point')
     setPickLocationMode(false)
     setReportOpen(true)
   }
@@ -571,7 +651,7 @@ export default function App() {
           id: `rep-${crypto.randomUUID()}`,
           reporterId: reporter.id,
           reporterName: reporter.name,
-          reporterGroup: sub.reporterGroup,
+          reporterGroup: reporter.accessibilityGroup,
           timestamp: new Date().toISOString(),
           impacts: sub.impacts,
           description: sub.description,
@@ -606,7 +686,7 @@ export default function App() {
             id: `rep-${crypto.randomUUID()}`,
             reporterId: reporter.id,
             reporterName: reporter.name,
-            reporterGroup: sub.reporterGroup,
+            reporterGroup: reporter.accessibilityGroup,
             timestamp: new Date().toISOString(),
             impacts: sub.impacts,
             description: sub.description,
@@ -615,7 +695,7 @@ export default function App() {
           ...obs.reports,
         ]
         const distinctReporterCount = new Set(
-          updatedReports.filter((r) => !r.inactive).map((r) => r.reporterId)
+          updatedReports.filter((r) => !r.inactive && !('stale' in r && r.stale)).map((r) => r.reporterId)
         ).size
         const nextDuration =
           sub.duration === 'permanent' && (reporter.role === 'admin' || distinctReporterCount >= 2)
@@ -640,11 +720,46 @@ export default function App() {
     showToast('Report added to the existing obstacle.')
   }
 
-  const sidebarVisibleDesktop = directionsOpen && !panelCollapsed && !navigating
+  async function saveSection() {
+    if (!section || section.length !== 2 || !account?.accessibilityGroup || savingSection) return
+    setSavingSection(true)
+    try {
+      await submitPassage(section[0], section[1], account.accessibilityGroup)
+      setSection(null)
+      showToast('Section reported. Passage coverage will refresh.')
+    } catch (error) {
+      setSectionError(error instanceof Error ? error.message : 'Could not report this section.')
+    } finally {
+      setSavingSection(false)
+    }
+  }
+
+  function selectRoutePin(coords: LatLng) {
+    if (!pinTarget) return
+    const [lat, lng] = coords.map(value => value.toFixed(6))
+    const id = `pin-${campus}-${lat}-${lng}`
+    const name = `Map pin (${lat}, ${lng})`
+    setRoutePins(previous => [
+      ...previous.filter(place => place.id !== id && (place.id === originId || place.id === destinationId)),
+      { id, name, shortName: 'Map pin', subtitle: '', coords, campus, category: 'landmark' },
+    ])
+    if (pinTarget === 'origin') {
+      setRerouteOrigin(null)
+      setOriginId(id)
+    } else {
+      setDestinationId(id)
+    }
+    setSelectedRouteId(null)
+    setPinTarget(null)
+  }
+
+  const isPicking = Boolean(pinTarget || pickLocationMode || section)
+  const sidebarVisibleDesktop = directionsOpen && !panelCollapsed && !navigating && !isPicking
 
   return (
     <div
       className={`gm-app-root theme-${theme}`}
+      data-picking-route={Boolean(pinTarget)}
       data-sidebar-open={sidebarVisibleDesktop ? 'true' : 'false'}
       data-screen={navigating ? 'navigation' : directionsOpen ? 'directions' : 'map'}
     >
@@ -656,8 +771,16 @@ export default function App() {
         campus={campus}
         theme={theme}
         mapLayer={mapLayer}
-        onMapLayerChange={handleMapLayerChange}
-        places={routePlaces}
+        campusFocus={campusFocus}
+        location={navigating ? gpsPosition : location}
+        showTraffy={showTraffy}
+        osmFeatures={osm.features}
+        onOsmSelect={feature => {
+          if (navigating || isPicking) return
+          osm.select(feature)
+          setDrawerState({ open: true, tab: 'layers' })
+        }}
+        places={routePlaces.filter(place => directionsOpen && (place.id === origin?.id || place.id === destination?.id))}
         obstacles={visibleObstacles}
         needsGroup={needsGroup}
         routes={evaluation.routes}
@@ -669,67 +792,98 @@ export default function App() {
         navigating={navigating}
         navStepIndex={navStepIndex}
         navDeviated={isDeviated}
-        pickLocationMode={pickLocationMode}
-        pickedCoords={pickLocationMode || reportOpen ? reportCoords : null}
+        pickLocationMode={isPicking}
+        customPickerPrompt={Boolean(section || pinTarget)}
+        pickedCoords={section ? section.at(-1) ?? null : reportOpen ? reportCoords : null}
         showObstacles={showObstacles}
-        onToggleObstacles={() => setShowObstacles((v) => !v)}
-        onSelectRoute={(id) => setSelectedRouteId(id)}
-        onSelectObstacle={handleSelectObstacle}
-        onSelectPlace={handleSelectPlace}
+        onSelectRoute={(id) => { if (!navigating && !isPicking) setSelectedRouteId(id) }}
+        onSelectObstacle={(id) => { if (!isPicking && !navigating) handleSelectObstacle(id) }}
+        onSelectPlace={(place) => { if (!isPicking && !navigating) handleSelectPlace(place) }}
         onPickCoords={(coords) => {
+          if (pinTarget) {
+            selectRoutePin(coords)
+            return
+          }
           if (!requireAccount()) return
+          if (section) {
+            if (section.length < 2) setSection([...section, coords])
+            return
+          }
           setReportCoords(coords)
           setReportLocationName(`Selected point (${coords[0].toFixed(4)}, ${coords[1].toFixed(4)})`)
           setPickLocationMode(false)
           setReportOpen(true)
         }}
-        onOpenReportAt={(coords, label) => handleOpenReport(coords, label)}
-        onSwitchCampus={handleSwitchCampus}
+        onOpenReportAt={(coords, label) => { if (!isPicking && !navigating) handleOpenReport(coords, label) }}
       />
 
+      {osm.enabled && <a className="ap-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+        © OpenStreetMap contributors
+      </a>}
+
       {/* Top-level Offline Network Status Banner */}
-      {!isOnline && (
+      {!isOnline && !directionsOpen && !section && !pickLocationMode && (
         <div className="gm-network-banner shadow-sm" role="alert">
           Offline — live routing &amp; syncing paused. Loaded session directions and local reports remain available.
         </div>
       )}
 
-      {/* Floating Search Bar, Chips, and Top-Right Utility Controls */}
+      {pinTarget && <section className="gm-section-picker shadow" aria-label="Choose a route point">
+        <p className="mb-2" role="status">Tap the map to choose {pinTarget === 'origin' ? 'your starting point' : 'your destination'}.</p>
+        <button type="button" className="btn gm-btn-subtle" onClick={() => setPinTarget(null)} autoFocus
+          onKeyDown={event => { if (event.key === 'Escape') setPinTarget(null) }}>Cancel map selection</button>
+      </section>}
+      {pickLocationMode && <button type="button" className="ap-cancel-pick btn btn-light shadow"
+        onClick={() => setPickLocationMode(false)}>Cancel location selection</button>}
       <div id="main-interactive-ui">
-        <SearchOverlay
+        {section && <section className="gm-section-picker shadow" aria-label="Report a passage">
+          <div aria-live="polite"><strong>Report a passage · {confirmationProfile}</strong>
+            <div>{section.length === 0 ? 'Choose the start of a straight section you passed.'
+              : section.length === 1 ? 'Choose the end, 10–100 m from the start.'
+              : `You marked ${Math.round(haversineMeters(section[0], section[1]))} m. Confirm you passed this section today.`}</div>
+            <small>Both points, profile and time are shared for 7 days. No GPS trace.</small>
+          </div>
+          {sectionError && <div className="text-danger" role="alert">{sectionError}</div>}
+          <div className="d-flex gap-2 mt-2">
+            {section.length === 2 && <button className="btn btn-primary btn-sm" disabled={savingSection}
+              onClick={saveSection}>I passed this section</button>}
+            {!!section.length && <button className="btn btn-outline-secondary btn-sm" disabled={savingSection}
+              onClick={() => { setSection([]); setSectionError('') }}>Reset</button>}
+            <button className="btn btn-outline-secondary btn-sm" disabled={savingSection} onClick={() => setSection(null)}>Cancel</button>
+          </div>
+        </section>}
+        {!section && !directionsOpen && !navigating && !pickLocationMode && <SearchOverlay
           campus={campus}
-          theme={theme}
           needsGroup={needsGroup}
-          places={PLACES}
           obstacles={obstacles}
-          activeCategoryFilter={activeCategoryFilter}
-          directionsOpen={directionsOpen}
-          navigating={navigating}
-          voiceEnabled={voice.enabled}
-          voiceSupported={voice.supported}
-          activeObstacleCount={activeObstacleCount}
+          filtered={activeCategoryFilter !== 'all' || !showObstacles}
+          onOpenLayers={() => setDrawerState({ open: true, tab: 'layers' })}
+          locating={locating}
+          located={!!location}
+          onLocate={() => {
+            if (!location) return locate()
+            clearLocation()
+            setCampusFocus(value => value + 1)
+            setToast(null)
+          }}
           onOpenDrawer={() => setDrawerState({ open: true, tab: 'menu' })}
           onOpenDirections={handleOpenDirections}
-          onSelectPlace={handleSelectPlace}
           onSelectObstacle={handleSelectObstacle}
           onNeedsGroupChange={handleNeedsGroupChange}
-          onCategoryFilterChange={setActiveCategoryFilter}
           onOpenReport={() => handleOpenReport()}
-          onToggleVoice={voice.toggle}
-          onToggleTheme={handleToggleTheme}
-          onOpenReportsList={() => setDrawerState({ open: true, tab: 'reports' })}
-        />
+        />}
 
         {/* Google Maps Directions Sidebar (Desktop) / Top+Bottom Sheet (Mobile) */}
-        {directionsOpen && !navigating && (
+        {directionsOpen && !navigating && !isPicking && (
           <DirectionsPanel
-            campus={campus}
             places={rerouteOrigin ? [...routePlaces, rerouteOrigin] : routePlaces}
             originId={rerouteOrigin?.id ?? originId}
             destinationId={destinationId}
             needsGroup={needsGroup}
             evaluation={evaluation}
-            routeStatus={avoidance.loading ? 'Looking for a detour…' : baseRoutes.status}
+            notice={toast}
+            coverageAvailable={passages !== undefined}
+            routeStatus={[avoidance.loading ? 'Looking for a detour…' : baseRoutes.status, notice].filter(Boolean).join(' ')}
             networkError={baseRoutes.networkError}
             isOnline={isOnline}
             sessionFallbackRoute={sessionFallbackRoute}
@@ -737,7 +891,6 @@ export default function App() {
             compareValhalla={compareValhalla}
             comparisonRoute={comparisonRoute}
             comparisonStatus={comparison.status}
-            onToggleValhalla={() => setCompareValhalla((value) => !value)}
             selectedRouteId={effectiveRouteId}
             collapsed={panelCollapsed}
             voiceSupported={voice.supported}
@@ -756,6 +909,12 @@ export default function App() {
             onDestinationChange={(id) => {
               setDestinationId(id)
               setSelectedRouteId(null)
+            }}
+            onPickOnMap={target => {
+              setSelectedPlace(null)
+              setSelectedObstacleId(null)
+              setToast(null)
+              setPinTarget(target)
             }}
             onGooglePlace={(target, placeId, name, coords, accessibility) => {
               setRerouteOrigin(null)
@@ -782,13 +941,13 @@ export default function App() {
 
         {/* Turn-by-Turn Voice Navigation Mode */}
         {navigating && activeRoute && (
-          <NavigationPanel
+          <NavigationPanel confirmationProfile={confirmationProfile}
             route={activeRoute}
             stepIndex={navStepIndex}
             voiceEnabled={voice.enabled}
             voiceSupported={voice.supported}
             isOnline={isOnline}
-            gpsStatus={gpsStatus}
+            gpsStatus={[toast, gpsStatus].filter(Boolean).join(' ')}
             isDeviated={isDeviated}
             activePromptObstacleId={navPromptObstacleId}
             onNextStep={handleNextStep}
@@ -806,8 +965,8 @@ export default function App() {
         )}
 
         {/* Obstacle / Place Detail Card */}
-        {!navigating && (selectedObstacle || selectedPlace) && (
-          <ObstacleDetailCard
+        {!navigating && !isPicking && (selectedObstacle || selectedPlace) && (
+          <ObstacleDetailCard confirmationProfile={confirmationProfile}
             obstacle={selectedObstacle}
             place={selectedPlace}
             needsGroup={needsGroup}
@@ -852,6 +1011,16 @@ export default function App() {
         key={`${drawerState.tab}-${drawerState.open}`}
         open={drawerState.open}
         initialTab={drawerState.tab}
+        voiceSupported={voice.supported}
+        preferCoverage={preferCoverage}
+        onPreferCoverage={value => { setPreferCoverage(value); setSelectedRouteId(null) }}
+        compareValhalla={compareValhalla}
+        onCompareValhalla={setCompareValhalla}
+        layers={{
+          mapLayer, onMapLayerChange: handleMapLayerChange,
+          showObstacles, setShowObstacles,
+          showTraffy, setShowTraffy, osm, activeCategoryFilter, setActiveCategoryFilter,
+        }}
         campus={campus}
         theme={theme}
         needsGroup={needsGroup}
@@ -861,6 +1030,15 @@ export default function App() {
         obstacleSyncStatus={obstacleSyncStatus}
         account={account}
         onAccountChange={setAccount}
+        onPassage={navigating ? undefined : () => {
+          setDrawerState({ open: false, tab: 'menu' })
+          setDirectionsOpen(false)
+          setSelectedObstacleId(null)
+          setSelectedPlace(null)
+          clearLocation()
+          setSectionError('')
+          setSection([])
+        }}
         onSwitchCampus={handleSwitchCampus}
         onToggleTheme={handleToggleTheme}
         onToggleVoice={voice.toggle}
@@ -869,7 +1047,7 @@ export default function App() {
       />
 
       {/* Toast feedback */}
-      {toast && (
+      {toast && !directionsOpen && !navigating && (
         <div className="gm-toast shadow-lg" role="status" aria-live="polite">
           {toast}
         </div>

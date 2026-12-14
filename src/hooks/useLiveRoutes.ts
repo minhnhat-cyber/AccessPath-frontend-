@@ -90,7 +90,7 @@ export function useLiveRoutes(
             polyline: route.path.map(({ lat, lng }) => [lat, lng]),
             warnings: route.warnings,
             steps: (route.steps ?? []).map(({ instruction, point: { lat, lng }, distanceMeters, maneuver }) => ({
-              instruction, coords: [lat, lng], distanceText: formatDistance(distanceMeters),
+              instruction, coords: [lat, lng], distanceMeters, distanceText: formatDistance(distanceMeters),
               maneuver: MANEUVERS[maneuver ?? ''] ?? 'straight',
             })),
           }

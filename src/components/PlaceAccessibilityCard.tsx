@@ -8,24 +8,28 @@ const features: [keyof PlaceAccessibility, string][] = [
 ]
 
 export function PlaceAccessibilityCard({ place }: { place: Place }) {
-  return <section className="px-3 py-2 border-bottom small" aria-label="Destination accessibility">
-    <h3 className="fs-6 mb-1">Destination accessibility</h3>
-    <p className="mb-2 text-break">{place.name}</p>
-    <dl className="mb-2">
-      {features.map(([key, label]) => {
-        const value = place.accessibility?.[key]
-        return <div key={key} className="d-flex justify-content-between gap-2 mb-1">
-          <dt className="fw-normal">{label}</dt>
-          <dd className="mb-0 text-end flex-shrink-0">
-            {value === true ? 'Yes' : value === false ? 'No' : 'Unknown'}
-          </dd>
-        </div>
-      })}
-    </dl>
-    <p className="gm-muted mb-0">
-      {place.id.startsWith('google-') ? 'Source: Google Maps. ' : ''}
-      Unknown means no information is available. These details describe the destination;
-      they do not confirm accessibility along the route.
-    </p>
-  </section>
+  const known = features.flatMap(([key, label]) => {
+    const available = place.accessibility?.[key]
+    return typeof available === 'boolean' ? [{ label, available }] : []
+  })
+  if (!known.length) return null
+
+  return <details className="ap-destination border-top">
+    <summary>Destination accessibility</summary>
+    <div className="px-3 pb-3 small">
+      <p className="fw-semibold mb-2 text-break">{place.name}</p>
+      <dl className="mb-2">
+        {known.map(({ label, available }) => (
+          <div key={label} className="d-flex justify-content-between align-items-baseline gap-2 mb-1">
+            <dt className="fw-normal">{label}</dt>
+            <dd className="mb-0 fw-semibold">{available ? 'Yes' : 'No'}</dd>
+          </div>
+        ))}
+      </dl>
+      <p className="gm-muted mb-0">
+        {place.id.startsWith('google-') && 'Source: Google Maps. '}
+        Missing details are unknown. The information applies to the destination.
+      </p>
+    </div>
+  </details>
 }
