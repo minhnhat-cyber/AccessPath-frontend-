@@ -92,6 +92,7 @@ export default function App() {
   const [preferCoverage, setPreferCoverage] = useState(false)
   const [needsGroup, setNeedsGroup] = useState<NeedsGroupId>('wheelchair')
 
+  const [voiceDestination, setVoiceDestination] = useState('')
   const [originId, setOriginId] = useState('')
   const [destinationId, setDestinationId] = useState('')
   const [routePins, setRoutePins] = useState<Place[]>([])
@@ -381,6 +382,7 @@ export default function App() {
   }
 
   function handleOpenDirections(destinationPlace?: Place) {
+    setVoiceDestination('')
     clearLocation()
     setToast(null)
     setRerouteOrigin(null)
@@ -867,6 +869,11 @@ export default function App() {
             setToast(null)
           }}
           onOpenDrawer={() => setDrawerState({ open: true, tab: 'menu' })}
+          onVoiceDestination={query => {
+            handleOpenDirections()
+            setDestinationId('')
+            setVoiceDestination(query)
+          }}
           onOpenDirections={handleOpenDirections}
           onSelectObstacle={handleSelectObstacle}
           onNeedsGroupChange={handleNeedsGroupChange}
@@ -876,6 +883,7 @@ export default function App() {
         {/* Google Maps Directions Sidebar (Desktop) / Top+Bottom Sheet (Mobile) */}
         {directionsOpen && !navigating && !isPicking && (
           <DirectionsPanel
+            initialDestination={voiceDestination}
             places={rerouteOrigin ? [...routePlaces, rerouteOrigin] : routePlaces}
             originId={rerouteOrigin?.id ?? originId}
             destinationId={destinationId}
@@ -917,6 +925,7 @@ export default function App() {
               setPinTarget(target)
             }}
             onGooglePlace={(target, placeId, name, coords, accessibility) => {
+              if (target === 'destination') setVoiceDestination('')
               setRerouteOrigin(null)
               const id = `google-${campus}-${placeId}`
               setGooglePlaces((places) => [...places.filter((place) => place.id !== id),

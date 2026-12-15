@@ -37,6 +37,7 @@ import { PlaceAccessibilityCard } from './PlaceAccessibilityCard'
 
 interface DirectionsPanelProps {
   places: Place[]
+  initialDestination?: string
   originId: string
   destinationId: string
   needsGroup: NeedsGroupId
@@ -71,6 +72,7 @@ interface DirectionsPanelProps {
 
 export function DirectionsPanel({
   places,
+  initialDestination,
   originId,
   destinationId,
   needsGroup,
@@ -178,7 +180,7 @@ export function DirectionsPanel({
                 </button>
               </div>
               <div className="ap-endpoint-field">
-                <PlacesSearch label="Enter destination address" selectedName={destinationName}
+                <PlacesSearch initialQuery={initialDestination} label="Enter destination address" selectedName={destinationName}
                   onClear={() => onDestinationChange('')}
                   onSelect={(id, name, coords, accessibility) => onGooglePlace('destination', id, name, coords, accessibility)} />
                 <button type="button" className="gm-icon-btn ap-pin-button" aria-label="Pick destination on map"

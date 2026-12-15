@@ -1,21 +1,27 @@
+import { SpokenMatches } from './SpokenMatches'
+import { say, stopSpeech } from '../engine/speech'
 import { useEffect, useId, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { LatLng, PlaceAccessibility } from '../types/accesspath'
 
 type Suggestion = { id: string; name: string }
 
-export function PlacesSearch({ label, selectedName, onClear, onSelect }: {
+export function PlacesSearch({ initialQuery = '', label, selectedName, onClear, onSelect }: {
+  initialQuery?: string
   label: string
   selectedName?: string
   onClear: () => void
   onSelect: (id: string, name: string, coords: LatLng, accessibility?: PlaceAccessibility) => void
 }) {
+  const [byVoice, setByVoice] = useState(Boolean(initialQuery && !selectedName))
+  const [voiceSession] = useState(Boolean(initialQuery))
+  useEffect(() => () => { if (voiceSession) stopSpeech('destination') }, [voiceSession])
   const inputId = useId()
   const suggestionsId = `${inputId}-suggestions`
-  const [draft, setDraft] = useState('')
+  const [draft, setDraft] = useState(initialQuery)
   const [focused, setFocused] = useState(false)
   const [activeIndex, setActiveIndex] = useState(-1)
-  const [session, setSession] = useState('')
+  const [session, setSession] = useState(() => initialQuery ? crypto.randomUUID() : '')
   const [result, setResult] = useState<{ query: string; session: string; places: Suggestion[]; error: string }>()
   const [selecting, setSelecting] = useState(false)
   const [selectionError, setSelectionError] = useState('')
@@ -47,7 +53,13 @@ export function PlacesSearch({ label, selectedName, onClear, onSelect }: {
 
   useEffect(() => () => selection.current?.abort(), [])
 
-  async function choose(place: Suggestion) {
+  useEffect(() => {
+    if (byVoice && queryActive && current && !current.places.length)
+      say({ channel: 'destination', text: current.error || 'No matching addresses in Thailand.' })
+  }, [byVoice, queryActive, current])
+
+  async function choose(place: Suggestion, spoken = false) {
+    setByVoice(false)
     selection.current?.abort()
     const controller = new AbortController()
     selection.current = controller
@@ -64,15 +76,21 @@ export function PlacesSearch({ label, selectedName, onClear, onSelect }: {
       setDraft('')
       setSession('')
       setFocused(false)
+      if (spoken) say({ channel: 'destination', text: place.name })
       onSelect(place.id, place.name, data.coords, data.accessibility)
     } catch {
-      if (!controller.signal.aborted) setSelectionError('Could not locate that address. Choose another result.')
+      if (!controller.signal.aborted) {
+        const text = 'Could not locate that address. Choose another result.'
+        setSelectionError(text)
+        if (spoken) say({ channel: 'destination', text })
+      }
     } finally {
       if (!controller.signal.aborted) setSelecting(false)
     }
   }
 
   function handleKeys(event: KeyboardEvent<HTMLInputElement>) {
+    if (['Escape', 'ArrowUp', 'ArrowDown'].includes(event.key)) setByVoice(false)
     if (event.key === 'Escape') {
       setFocused(false)
       setActiveIndex(-1)
@@ -91,15 +109,16 @@ export function PlacesSearch({ label, selectedName, onClear, onSelect }: {
 
   return <div className="gm-place-field">
     <label className="visually-hidden" htmlFor={inputId}>{label}</label>
-    <input id={inputId} className="form-control form-control-sm gm-endpoint-select"
+    <input autoFocus={Boolean(initialQuery && !selectedName)} id={inputId} className="form-control form-control-sm gm-endpoint-select"
       role="combobox" aria-autocomplete="list" aria-expanded={expanded}
       aria-controls={expanded ? suggestionsId : undefined}
       aria-activedescendant={expanded && suggestions[activeIndex] ? `${suggestionsId}-${activeIndex}` : undefined}
       autoComplete="off" placeholder={label} maxLength={200}
       value={selectedName ?? draft} readOnly={selecting}
       onFocus={(event) => { setFocused(true); if (selectedName) event.target.select() }}
-      onBlur={() => setFocused(false)}
+      onBlur={() => { setByVoice(false); setFocused(false) }}
       onChange={(event) => {
+        setByVoice(false)
         if (selectedName) onClear()
         if (!session) setSession(crypto.randomUUID())
         setDraft(event.target.value)
@@ -109,6 +128,8 @@ export function PlacesSearch({ label, selectedName, onClear, onSelect }: {
       }}
       onKeyDown={handleKeys}
     />
+    {byVoice && expanded && <SpokenMatches places={suggestions} onSelect={p => void choose(p, true)}
+      onCancel={() => { setByVoice(false); setFocused(false) }} />}
     {expanded && <ul className="list-group gm-place-results mt-1" id={suggestionsId} role="listbox" aria-label={label}>
       {suggestions.map((place, index) => <li className={`list-group-item list-group-item-action small ${index === activeIndex ? 'active' : ''}`}
         key={place.id} id={`${suggestionsId}-${index}`} role="option" aria-selected={index === activeIndex}

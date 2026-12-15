@@ -1,3 +1,4 @@
+import { say, stopSpeech } from '../engine/speech'
 import { useCallback, useEffect, useState } from 'react'
 
 export function useVoiceGuidance() {
@@ -12,39 +13,27 @@ export function useVoiceGuidance() {
 
   const stop = useCallback(() => {
     if (!supported) return
-    window.speechSynthesis.cancel()
+    stopSpeech('navigation')
     setSpeaking(false)
   }, [supported])
 
   const speak = useCallback(
-    (text: string, force = false) => {
+    (text: string, force = false, queue = false) => {
       if (!supported || (!enabled && !force) || !text.trim()) return
-      window.speechSynthesis.cancel()
-      const utterance = new SpeechSynthesisUtterance(text)
-      utterance.lang = 'en-US'
-      utterance.rate = 0.96
-      utterance.onstart = () => setSpeaking(true)
-      utterance.onend = () => setSpeaking(false)
-      utterance.onerror = () => setSpeaking(false)
       setLastSpoken(text)
-      window.speechSynthesis.speak(utterance)
+      say({ channel: 'navigation', text, speaking: setSpeaking }, queue)
     },
     [enabled, supported]
   )
 
   const toggle = useCallback(() => {
-    setEnabled((prev) => {
-      if (prev && supported) {
-        window.speechSynthesis.cancel()
-        setSpeaking(false)
-      }
-      return !prev
-    })
-  }, [supported])
+    if (enabled) stop()
+    setEnabled(!enabled)
+  }, [enabled, stop])
 
   useEffect(() => {
     return () => {
-      if (supported) window.speechSynthesis.cancel()
+      if (supported) stopSpeech('navigation')
     }
   }, [supported])
 
