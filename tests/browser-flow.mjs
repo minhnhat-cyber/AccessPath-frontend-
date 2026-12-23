@@ -43,6 +43,16 @@ function exercise() {
   const account = { id:'sample',name:'Sample',role:'user' }
   window.fetch = async (url,init={})=>{
     const data = init.body ? JSON.parse(init.body) : {}
+    if (url.startsWith('/api/osm?')) {
+      const params = new URL(url, location.href).searchParams
+      const layer = params.get('layer')
+      return Response.json({campus:params.get('campus'),layer,features:layer==='access' ? [
+        { id:'node/123',coords:[13.7556,100.6263],tags:{kerb:'raised'},name:'Test kerb' },
+        { id:'node/124',coords:[13.759,100.625],tags:{highway:'steps'},name:'Far stairs' }
+      ] : layer==='local' ? [
+        { id:'survey/test',source:'survey',coords:[13.7556,100.6267],tags:{highway:'footway'},metrics:{widthM:0.8},name:'Test width' }
+      ] : []})
+    }
     if (url==='/api/account') {
       if (init.method==='POST') profile=data.accessibilityGroup
       return Response.json({account:profile ? {...account,accessibilityGroup:profile} : null})
@@ -197,6 +207,10 @@ function exercise() {
     check(get('.gm-endpoint-inputs input[placeholder="Enter destination address"]').value===fields[1].value,'cancel lost destination pin')
     steps.push('pick both route endpoints directly on the map and cancel without losing destination')
     await wait(()=>get('.gm-route-item.selected'),'selected route')
+    await wait(()=>get('.gm-route-item.selected')?.innerText.includes('Raised kerb') && get('.gm-osm-marker'),'automatic nearby OSM hint')
+    await wait(()=>get('.gm-route-item.selected')?.innerText.includes('Narrow path (0.8 m) [SURVEY]'),'numeric campus hint')
+    check(document.querySelectorAll('.gm-osm-marker').length===2,'off-route marker shown')
+    steps.push('automatic OSM route hint without opening layers')
     check(!get('[aria-label="Campus destination"]'),'static landmark selector still shown')
     check(!get('.ap-map-actions') && !get('.gm-selected-details'),'directions clutter')
     check(get('.gm-route-item.selected').innerText.includes('Access unverified'),'cold start notice')
@@ -208,6 +222,7 @@ function exercise() {
     check(!get('.ap-destination'),'pin with no known destination information')
     const startButton='.gm-route-item.selected .btn-primary'
     await click(startButton)
+    await wait(()=>get('.gm-nav-banner')?.innerText.includes('Raised kerb'),'nearby hint in navigation')
     check(get('.gm-nav-overlay').scrollWidth<=get('.gm-nav-overlay').clientWidth,'navigation horizontal overflow')
     check(!get('.gm-route-callout'),'redundant route label during navigation')
     await click('.gm-nav-footer .btn-outline-danger')

@@ -26,6 +26,7 @@ interface NavigationPanelProps {
   voiceEnabled: boolean
   voiceSupported: boolean
   isOnline: boolean
+  navHint: string
   gpsStatus: string
   isDeviated: boolean
   activePromptObstacleId: string | null
@@ -65,6 +66,7 @@ export function NavigationPanel({
   voiceEnabled,
   voiceSupported,
   isOnline,
+  navHint,
   gpsStatus,
   isDeviated,
   activePromptObstacleId,
@@ -138,6 +140,7 @@ export function NavigationPanel({
             </button>
           </div>)}
         </div>}
+        {!completed && navHint && <div className="small mt-2">{navHint}</div>}
         {!isOnline && (
           <div className="small mt-2 pt-2 border-top border-light border-opacity-25" role="status">
             Offline — keeping loaded step-by-step text directions from this session (recalculation requires a connection).

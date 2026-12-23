@@ -64,6 +64,7 @@ interface DirectionsPanelProps {
   onNeedsGroupChange: (group: NeedsGroupId) => void
   onSelectRoute: (routeId: string) => void
   onSelectObstacle: (obstacleId: string) => void
+  hintText: string
   coverageAvailable: boolean
   onStartNavigation: () => void
   onSpeakText: (text: string) => void
@@ -98,6 +99,7 @@ export function DirectionsPanel({
   onNeedsGroupChange,
   onSelectRoute,
   onSelectObstacle,
+  hintText,
   coverageAvailable,
   onStartNavigation,
   onSpeakText,
@@ -124,7 +126,7 @@ export function DirectionsPanel({
             .join('. ')}.`
         : 'No active obstacle reports were found within 15 meters of this route. Accessibility is unverified; absence of reports does not confirm that the route is passable.'
     onSpeakText(
-      `Selected route: ${route.name}. ${route.durationMinutes} minutes, ${formatDistance(route.distanceMeters)}. ${coverageAvailable ? route.coveragePercent + '% age-weighted passage coverage.' : 'Passage coverage unknown.'} ${warnings}`
+      `Selected route: ${route.name}. ${route.durationMinutes} minutes, ${formatDistance(route.distanceMeters)}. ${coverageAvailable ? route.coveragePercent + '% age-weighted passage coverage.' : 'Passage coverage unknown.'} ${warnings} ${hintText}`
     )
   }
 
@@ -351,6 +353,7 @@ export function DirectionsPanel({
                         <span className="d-block small mt-1">{formatDistance(shorterBy)} shorter than the first option, with an unverified blockage.</span>}
                     </button>
                     {isSelected && <>
+                      {hintText && <p className="small mt-2 mb-0 text-break" role="status">{hintText}</p>}
                       {!expanded && firstBarrier && (
                         <p className="small mt-2 mb-0 text-break">
                           <strong>First reported barrier:</strong> {firstBarrier.obstacle.title}

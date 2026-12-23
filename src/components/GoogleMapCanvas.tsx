@@ -74,7 +74,7 @@ export function GoogleMapCanvas(props: MapCanvasProps) {
     const { map, api } = mapState
     const cleanups = osmFeatures.map((feature) => {
       const marker = new api.Marker({
-        map, position: toPoint(feature.coords), clickable: !pickLocationMode, title: `OpenStreetMap: ${feature.name}`, label: 'O', zIndex: 3,
+        map, position: toPoint(feature.coords), clickable: !pickLocationMode, title: `${feature.source ?? "OpenStreetMap"}: ${feature.name}`, label: feature.markerNumber?.toString() ?? 'O', zIndex: 3,
         icon: { path: 'M 0 -9 L 9 0 L 0 9 L -9 0 Z', fillColor: '#a78bfa', fillOpacity: 1,
           scale: 1, strokeColor: '#4c1d95', strokeWeight: 2 },
       })

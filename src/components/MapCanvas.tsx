@@ -186,8 +186,8 @@ export function MapCanvas({
     const group = L.layerGroup().addTo(map)
     for (const feature of osmFeatures) {
       L.marker(feature.coords, {
-        title: `OpenStreetMap: ${feature.name}`,
-        icon: L.divIcon({ className: 'gm-osm-marker', html: '<span aria-hidden="true">O</span>', iconSize: [22, 22], iconAnchor: [11, 11] }),
+        title: `${feature.source ?? "OpenStreetMap"}: ${feature.name}`,
+        icon: L.divIcon({ className: 'gm-osm-marker', html: '<span aria-hidden="true">' + (feature.markerNumber ?? 'O') + '</span>', iconSize: [22, 22], iconAnchor: [11, 11] }),
       }).addTo(group).on('click', () => selectOsm(feature))
       if (feature.geometry) L.polyline(feature.geometry, { color: '#9333ea', weight: 4, opacity: 0.7 })
         .addTo(group).on('click', () => selectOsm(feature))

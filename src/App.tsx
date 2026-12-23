@@ -12,10 +12,11 @@ import {
   pointToPolylineDistance,
   countOffRouteReadings,
 } from './engine/routeEvaluator'
+import { routeHints, visibleHints } from './engine/osmRouteHints'
 import { useVoiceGuidance } from './hooks/useVoiceGuidance'
 import { useLiveRoutes } from './hooks/useLiveRoutes'
 import { mergeRemote, useObstacleDatabase } from './hooks/useObstacleDatabase'
-import { useOsmAccessibility } from './hooks/useOsmAccessibility'
+import { computeThailandBbox, useOsmAccessibility } from './hooks/useOsmAccessibility'
 import { usePassages } from './hooks/usePassages'
 import { automaticDetour, needsReview } from './engine/navigation'
 import type { Account } from './components/AccountPanel'
@@ -112,7 +113,6 @@ export default function App() {
   const [activeCategoryFilter, setActiveCategoryFilter] = useState<string>('all')
   const [showObstacles, setShowObstacles] = useState<boolean>(true)
 
-  const osm = useOsmAccessibility(campus)
   const [showTraffy, setShowTraffy] = useState(false)
   const [campusFocus, setCampusFocus] = useState(0)
   const [location, setLocation] = useState<LatLng | null>(null)
@@ -315,6 +315,25 @@ export default function App() {
   }, [activePolyline, navigating])
 
   const isDeviated = deviationReadings >= 3
+  const autoHints = Boolean((directionsOpen || navigating) && activePolyline?.length)
+  const routeBbox = useMemo(() => computeThailandBbox(activePolyline), [activePolyline])
+  const osm = useOsmAccessibility(campus, autoHints, routeBbox)
+  const hints = useMemo(() => autoHints && activePolyline
+    ? routeHints(activePolyline, needsGroup, [...(osm.access ?? []), ...(osm.paths ?? []), ...(osm.local ?? [])])
+    : [], [autoHints, activePolyline, needsGroup, osm.access, osm.paths, osm.local])
+  const gpsMatch = navigating && gpsPosition && activePolyline
+    ? pointToPolylineDistance(gpsPosition, activePolyline) : undefined
+  const progress = gpsMatch && gpsMatch.distance <= 20 ? gpsMatch.progress : 0
+  const nearby = useMemo(() => isDeviated && navigating ? [] : visibleHints(hints, progress),
+    [hints, progress, isDeviated, navigating])
+  const mapHints = osm.enabled && !navigating ? osm.features : nearby
+  const hintText = nearby.length ? 'Near route (unverified). From start: ' + nearby.map(h =>
+    h.markerNumber + '. ' + h.name + ' [' + (h.source ?? 'osm').toUpperCase() + ']' + ' (~' + Math.round(h.progress) + ' m)').join(' · ') : ''
+  const nextHint = nearby[0]
+  const navHint = nextHint && !gpsMatch
+    ? nextHint.name + ' near route (~' + Math.round(nextHint.progress) + ' m from start) · unverified'
+    : nextHint && gpsMatch && gpsMatch.distance <= 20 && nextHint.progress - progress <= 80
+      ? nextHint.name + ' nearby · unverified' : ''
 
   function handleToggleTheme() {
     setTheme((prev) => {
@@ -436,7 +455,7 @@ export default function App() {
         ? ` Watch for ${activeRoute.matchedObstacles.length} reported obstacle${activeRoute.matchedObstacles.length === 1 ? '' : 's'} along this route.`
         : ''
     if (firstStep) {
-      voice.speak(`Starting navigation via ${activeRoute.name}. ${firstStep.instruction}${warningNote}`)
+      voice.speak(`Starting navigation via ${activeRoute.name}. ${firstStep.instruction}${warningNote} ${hintText}`)
     }
   }
 
@@ -774,9 +793,14 @@ export default function App() {
         campusFocus={campusFocus}
         location={navigating ? gpsPosition : location}
         showTraffy={showTraffy}
-        osmFeatures={osm.features}
+        osmFeatures={isPicking ? undefined : mapHints}
         onOsmSelect={feature => {
           if (navigating || isPicking) return
+          if (feature.markerNumber) {
+            setPanelCollapsed(false)
+            showToast(feature.name + ' near route · unverified')
+            return
+          }
           osm.select(feature)
           setDrawerState({ open: true, tab: 'layers' })
         }}
@@ -817,7 +841,7 @@ export default function App() {
         onOpenReportAt={(coords, label) => { if (!isPicking && !navigating) handleOpenReport(coords, label) }}
       />
 
-      {osm.enabled && <a className="ap-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+      {(osm.enabled || nearby.length > 0) && <a className="ap-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
         © OpenStreetMap contributors
       </a>}
 
@@ -882,6 +906,7 @@ export default function App() {
             needsGroup={needsGroup}
             evaluation={evaluation}
             notice={toast}
+            hintText={hintText}
             coverageAvailable={passages !== undefined}
             routeStatus={[avoidance.loading ? 'Looking for a detour…' : baseRoutes.status, notice].filter(Boolean).join(' ')}
             networkError={baseRoutes.networkError}
@@ -947,6 +972,7 @@ export default function App() {
             voiceEnabled={voice.enabled}
             voiceSupported={voice.supported}
             isOnline={isOnline}
+            navHint={navHint}
             gpsStatus={[toast, gpsStatus].filter(Boolean).join(' ')}
             isDeviated={isDeviated}
             activePromptObstacleId={navPromptObstacleId}
