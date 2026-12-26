@@ -15,14 +15,43 @@ function exercise() {
   const get = selector=>document.querySelector(selector)
   const check = (ok,msg)=>{ if(!ok) throw new Error(msg) }
   const steps = []
-  let draftResponse, profile, reviewCount=0, accept=false, locationRequests=0
+  let gpsUpdate, draftResponse, profile, reviewCount=0, accept=false, locationRequests=0
   window.confirm = ()=>{ reviewCount++; return accept }
   Object.defineProperty(navigator,'geolocation',{value:{
     getCurrentPosition(cb){ locationRequests++; cb({coords:{latitude:13.7556,longitude:100.626,accuracy:3}}) },
-    watchPosition(cb){ cb({coords:{latitude:13.7556,longitude:100.626,accuracy:3}}); return 1 },
+    watchPosition(cb){ gpsUpdate=cb; cb({coords:{latitude:13.7556,longitude:100.626,accuracy:3}}); return 1 },
     clearWatch(){}
   }})
-  if (window.speechSynthesis) window.speechSynthesis.speak=()=>{}
+  const spoken=[], commands=[]
+  let playing, overlap=false
+  window.speechSynthesis.cancel=()=>{ playing=undefined }
+  window.speechSynthesis.speak=u=>{
+    playing=u
+    spoken.push(u.text)
+    u.onstart?.()
+    setTimeout(()=>{
+      if(playing!==u) return
+      playing=undefined
+      u.onend?.({type:'end'})
+    },30)
+  }
+  const failures = [
+    ['network','Speech service unreachable'], ['not-allowed','Microphone access blocked'],
+    ['no-speech','No speech detected'], ['audio-capture','No microphone input'],
+    ['end','No words recognized']
+  ]
+  const errors = failures.map(([code])=>code)
+  window.SpeechRecognition = class {
+    start() {
+      if(playing) overlap=true
+      this.onstart()
+      const error = errors.shift()
+      if (!error) this.onresult({results:[[{transcript:commands.shift() ?? 'I want to go to the clinic.'}]]})
+      else if (error !== 'end') this.onerror({error})
+      this.onend()
+    }
+    abort() {}
+  }
   const route = (lat,meters)=>({
     source:'ors',distanceMeters:meters,durationSeconds:200,
     path:[{lat,lng:100.625},{lat,lng:100.627}], warnings:[],
@@ -43,12 +72,16 @@ function exercise() {
   const account = { id:'sample',name:'Sample',role:'user' }
   window.fetch = async (url,init={})=>{
     const data = init.body ? JSON.parse(init.body) : {}
+    if (url==='/api/osm?campus=huamak&layer=local') return Response.json({
+      campus:'huamak',features:[{id:'way/1',name:'Steps',coords:[13.7556,100.6264],tags:{highway:'steps'}}]})
     if (url==='/api/account') {
       if (init.method==='POST') profile=data.accessibilityGroup
       return Response.json({account:profile ? {...account,accessibilityGroup:profile} : null})
     }
     if (url.startsWith('/api/obstacles')) return Response.json({obstacles:reports,obstacle:data})
     if (url==='/api/places') {
+      if (data.action==='suggest' && data.query==='library')
+        return Response.json({places:[{id:'east',name:'Library East'},{id:'west',name:'Library West'}]})
       if (data.action==='suggest') return Response.json({places:[{id:'clinic',name:'Fixture clinic'}]})
       previewScenario=true
       return Response.json({coords:[13.7556,100.627],accessibility:{
@@ -105,6 +138,12 @@ function exercise() {
     check(get('.ap-profile span').textContent==='Mobility','profile label')
     await change('.ap-profile select','wheelchair')
     await click('[aria-label="Map layers"]')
+    const localToggle='[data-layer="local"]'
+    await click(localToggle)
+    await wait(()=>get('.gm-osm-marker'),'local snapshot marker')
+    check(get('[aria-label="Local campus paths"]').innerText.includes('1 mapped features'),'campus layer count')
+    await click(localToggle)
+    await wait(()=>!get('.gm-osm-marker'),'hide campus markers')
     await change('.ap-options label:first-child select','satellite')
     await change('.ap-options label:nth-child(3) select','Other')
     await click('[aria-label="Close menu"]')
@@ -113,7 +152,7 @@ function exercise() {
     await change('.ap-options label:nth-child(3) select','all')
     await click('[aria-label="Back to menu"]')
     await click('.ap-menu > button')
-    check(get('dialog').innerText.includes('Community reports'),'community reports')
+    check(get('dialog[open]').innerText.includes('Community reports'),'community reports')
     await click('[aria-label="Close menu"]')
     steps.push('one-shot location, mobility selector, layers, filters, reports')
     await click('[aria-label="Open AccessPath menu"]')
@@ -209,6 +248,21 @@ function exercise() {
     const startButton='.gm-route-item.selected .btn-primary'
     await click(startButton)
     check(get('.gm-nav-overlay').scrollWidth<=get('.gm-nav-overlay').clientWidth,'navigation horizontal overflow')
+    await wait(()=>spoken.includes('Go forward'),'first navigation instruction')
+    check(spoken.some(t=>t.includes('0 reported obstacles') && t.includes('1 potential mapped barrier')), 'separate counts')
+    const nearby = () => spoken.filter(t=>t.includes('stairs nearby')).length
+    const move = accuracy=>gpsUpdate({coords:{latitude:13.7556,longitude:100.62635,accuracy}})
+    move(80)
+    await delay(350)
+    check(!nearby(),'early or inaccurate alert')
+    move(3)
+    await wait(nearby,'stairs reminder with map hidden')
+    move(3)
+    await delay(350)
+    check(nearby()===1,'repeated warning')
+    gpsUpdate({coords:{latitude:13.7556,longitude:100.626,accuracy:3}})
+    await delay(80)
+    steps.push('local map, separate counts, GPS threshold and once-only stairs reminder')
     check(!get('.gm-route-callout'),'redundant route label during navigation')
     await click('.gm-nav-footer .btn-outline-danger')
     await wait(()=>!get('.gm-nav-footer') && get('.gm-route-list'),'pause navigation')
@@ -248,6 +302,34 @@ function exercise() {
       barriers[1].innerText.includes('Later') && barriers.every(row=>row.innerText.includes('from start')),
       'obstacles missing estimated distances or walking order')
     steps.push('first barrier preview and estimated distances in walking order')
+    await click('[aria-label="Close directions"]')
+
+    await click('[aria-label="Voice destination"]')
+    for (const [code, message] of failures) {
+      await click('.ap-voice .btn-primary')
+      await wait(()=>get('.ap-voice [role=status]').textContent.includes(message),code)
+      check(!get('.ap-voice .btn-primary').disabled,'retry after '+code)
+    }
+    steps.push('speech error details preserved after end and retry enabled')
+    const beforeVoice = locationRequests
+    await click('.ap-voice .btn-primary')
+    const destinationField = '[placeholder="Enter destination address"]'
+    await wait(()=>get(destinationField)?.value==='the clinic','voice query in team search')
+    await wait(()=>get(destinationField)?.value==='Fixture clinic' && spoken.includes('Fixture clinic'),'one match filled and spoken')
+    for (const [answers,expected] of [
+      [['repeat','number two'],'Library West'], [['east'],'Library East'], [['library','cancel'],'library']
+    ]) {
+      await click('[aria-label="Close directions"]')
+      await click('[aria-label="Voice destination"]')
+      commands.push('library',...answers)
+      await click('.ap-voice .btn-primary')
+      await wait(()=>!commands.length && get(destinationField)?.value===expected && !get('.gm-place-results'),'spoken choice '+expected)
+    }
+    check(spoken.filter(t=>t.includes('1. Library East. 2. Library West')).length===4,'read in order and repeat')
+    check(!overlap,'microphone started during playback')
+    steps.push('single match, repeat, number, name, ambiguity and cancel')
+    check(locationRequests===beforeVoice && !get('.gm-nav-overlay'),'voice should only enter destination')
+    steps.push('voice input handed to existing destination search')
     await finish({ok:true,steps})
   }
   window.addEventListener('DOMContentLoaded',()=>run().catch(e=>finish({ok:false,steps,error:e.message})))

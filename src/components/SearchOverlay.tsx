@@ -1,3 +1,4 @@
+import { VoiceDestination } from './VoiceDestination'
 import { useMemo, useState } from 'react'
 import MenuRoundedIcon from '@mui/icons-material/MenuRounded'
 import MyLocationRoundedIcon from '@mui/icons-material/MyLocationRounded'
@@ -24,6 +25,7 @@ interface SearchOverlayProps {
   located: boolean
   locating: boolean
   onOpenDrawer: () => void
+  onVoiceDestination: (query: string) => void
   onOpenDirections: () => void
   onSelectObstacle: (obstacleId: string) => void
   onNeedsGroupChange: (group: NeedsGroupId) => void
@@ -57,7 +59,7 @@ export function SearchOverlay({
   obstacles,
   filtered, onOpenLayers, onLocate, located, locating,
   onOpenDrawer,
-  onOpenDirections,
+  onVoiceDestination, onOpenDirections,
   onSelectObstacle,
   onNeedsGroupChange,
   onOpenReport,
@@ -114,6 +116,7 @@ export function SearchOverlay({
                 </button>
               )}
 
+              <VoiceDestination onVoiceDestination={onVoiceDestination} />
               <span className="gm-pill-divider" />
 
               <button
