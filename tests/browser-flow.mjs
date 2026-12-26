@@ -15,11 +15,11 @@ function exercise() {
   const get = selector=>document.querySelector(selector)
   const check = (ok,msg)=>{ if(!ok) throw new Error(msg) }
   const steps = []
-  let draftResponse, profile, reviewCount=0, accept=false, locationRequests=0
+  let gpsUpdate, draftResponse, profile, reviewCount=0, accept=false, locationRequests=0
   window.confirm = ()=>{ reviewCount++; return accept }
   Object.defineProperty(navigator,'geolocation',{value:{
     getCurrentPosition(cb){ locationRequests++; cb({coords:{latitude:13.7556,longitude:100.626,accuracy:3}}) },
-    watchPosition(cb){ cb({coords:{latitude:13.7556,longitude:100.626,accuracy:3}}); return 1 },
+    watchPosition(cb){ gpsUpdate=cb; cb({coords:{latitude:13.7556,longitude:100.626,accuracy:3}}); return 1 },
     clearWatch(){}
   }})
   const spoken=[], commands=[]
@@ -72,6 +72,8 @@ function exercise() {
   const account = { id:'sample',name:'Sample',role:'user' }
   window.fetch = async (url,init={})=>{
     const data = init.body ? JSON.parse(init.body) : {}
+    if (url==='/api/osm?campus=huamak&layer=local') return Response.json({
+      campus:'huamak',features:[{id:'way/1',name:'Steps',coords:[13.7556,100.6264],tags:{highway:'steps'}}]})
     if (url==='/api/account') {
       if (init.method==='POST') profile=data.accessibilityGroup
       return Response.json({account:profile ? {...account,accessibilityGroup:profile} : null})
@@ -136,6 +138,12 @@ function exercise() {
     check(get('.ap-profile span').textContent==='Mobility','profile label')
     await change('.ap-profile select','wheelchair')
     await click('[aria-label="Map layers"]')
+    const localToggle='[data-layer="local"]'
+    await click(localToggle)
+    await wait(()=>get('.gm-osm-marker'),'local snapshot marker')
+    check(get('[aria-label="Local campus paths"]').innerText.includes('1 mapped features'),'campus layer count')
+    await click(localToggle)
+    await wait(()=>!get('.gm-osm-marker'),'hide campus markers')
     await change('.ap-options label:first-child select','satellite')
     await change('.ap-options label:nth-child(3) select','Other')
     await click('[aria-label="Close menu"]')
@@ -240,6 +248,21 @@ function exercise() {
     const startButton='.gm-route-item.selected .btn-primary'
     await click(startButton)
     check(get('.gm-nav-overlay').scrollWidth<=get('.gm-nav-overlay').clientWidth,'navigation horizontal overflow')
+    await wait(()=>spoken.includes('Go forward'),'first navigation instruction')
+    check(spoken.some(t=>t.includes('0 reported obstacles') && t.includes('1 potential mapped barrier')), 'separate counts')
+    const nearby = () => spoken.filter(t=>t.includes('stairs nearby')).length
+    const move = accuracy=>gpsUpdate({coords:{latitude:13.7556,longitude:100.62635,accuracy}})
+    move(80)
+    await delay(350)
+    check(!nearby(),'early or inaccurate alert')
+    move(3)
+    await wait(nearby,'stairs reminder with map hidden')
+    move(3)
+    await delay(350)
+    check(nearby()===1,'repeated warning')
+    gpsUpdate({coords:{latitude:13.7556,longitude:100.626,accuracy:3}})
+    await delay(80)
+    steps.push('local map, separate counts, GPS threshold and once-only stairs reminder')
     check(!get('.gm-route-callout'),'redundant route label during navigation')
     await click('.gm-nav-footer .btn-outline-danger')
     await wait(()=>!get('.gm-nav-footer') && get('.gm-route-list'),'pause navigation')

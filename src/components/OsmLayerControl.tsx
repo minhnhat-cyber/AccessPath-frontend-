@@ -11,12 +11,14 @@ const values: Record<string, string> = {
 
 export function OsmLayerControl({ layer }: { layer: ReturnType<typeof useOsmAccessibility> }) {
   return <div className="gm-osm-control">
-    <button type="button" className="btn gm-btn-subtle w-100" aria-pressed={layer.enabled}
+    <button type="button" data-layer={layer.local ? 'local' : 'live'} className="btn gm-btn-subtle w-100" aria-pressed={layer.enabled}
       onClick={() => layer.setEnabled((value) => !value)}>
-      OSM accessibility · {layer.enabled ? 'On' : 'Off'}
+      {layer.local ? 'Campus paths (local)' : 'OSM accessibility'} · {layer.enabled ? 'On' : 'Off'}
     </button>
-    {layer.enabled && <section className="gm-osm-panel shadow-sm" aria-label="OpenStreetMap accessibility information">
+    {layer.enabled && <section className="gm-osm-panel shadow-sm" aria-label={layer.local ? 'Local campus paths' : 'OpenStreetMap accessibility information'}>
+      {layer.local && <p className="mb-1">Saved campus map. Hiding this layer keeps navigation alerts on. Mapped features do not affect route ranking.</p>}
       <p className="mb-1" role="status">{layer.message}</p>
+      {layer.retry && <button className="btn btn-secondary" onClick={layer.retry}>Retry</button>}
       <p className="mb-1">Purple markers and lines show approximate mapped features. Missing tags mean unknown.</p>
       <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">© OpenStreetMap contributors · ODbL</a>
       {layer.fetchedAt && <p className="mb-0">Retrieved: {new Date(layer.fetchedAt).toLocaleString()}</p>}
@@ -31,16 +33,25 @@ export function OsmLayerControl({ layer }: { layer: ReturnType<typeof useOsmAcce
           {layer.features.map((item) => <option key={item.id} value={item.id}>{item.name} · {item.id}</option>)}
         </select>
       </label>}
-      {layer.selected && <div className="mt-2 border-top pt-2">
-        <strong>{layer.selected.name}</strong>
-        <dl className="mb-1">
-          {Object.entries(labels).map(([key, label]) => <div key={key}>
-            <dt className="d-inline fw-normal">{label}: </dt>
-            <dd className="d-inline">{layer.selected?.tags[key] ? values[layer.selected.tags[key]] ?? layer.selected.tags[key] : 'Unknown'}</dd>
-          </div>)}
-        </dl>
-        <a href={`https://www.openstreetmap.org/${layer.selected.id}`} target="_blank" rel="noreferrer">View source feature</a>
-      </div>}
     </section>}
   </div>
+}
+
+export function OsmFeatureDetails({ layer }: { layer: ReturnType<typeof useOsmAccessibility> }) {
+  const feature = layer.selected
+  if (!feature) return null
+  return <section className="border rounded-3 p-3" aria-label="Mapped feature details" aria-live="polite">
+    <strong>{feature.name}</strong>
+    <dl className="small my-2">
+      {Object.entries(labels).map(([key, label]) => {
+        const tag = feature.tags[key]
+        return <div key={key} className="d-flex justify-content-between gap-2">
+          <dt className="fw-normal">{label}</dt>
+          <dd className="mb-0">{tag ? values[tag] ?? tag : 'Unknown'}</dd>
+        </div>
+      })}
+    </dl>
+    <a href={`https://www.openstreetmap.org/${feature.id}`} target="_blank" rel="noreferrer">View source feature</a>
+    <button type="button" className="btn btn-sm gm-btn-subtle ms-2" onClick={layer.clear}>Dismiss</button>
+  </section>
 }

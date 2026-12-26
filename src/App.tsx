@@ -1,3 +1,4 @@
+import { campusAlerts } from './engine/campusAlerts'
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
 import {
   CAMPUSES,
@@ -114,6 +115,13 @@ export default function App() {
   const [showObstacles, setShowObstacles] = useState<boolean>(true)
 
   const osm = useOsmAccessibility(campus)
+  const localPaths = useOsmAccessibility(campus, true)
+  const displayedPaths = useMemo(() => {
+    const live = osm.enabled ? osm.features : undefined
+    if (!localPaths.enabled || !localPaths.features) return live
+    const ids = new Set(live?.map(f => f.id))
+    return [...(live ?? []), ...localPaths.features.filter(f => !ids.has(f.id))]
+  }, [osm.enabled, osm.features, localPaths.enabled, localPaths.features])
   const [showTraffy, setShowTraffy] = useState(false)
   const [campusFocus, setCampusFocus] = useState(0)
   const [location, setLocation] = useState<LatLng | null>(null)
@@ -272,13 +280,36 @@ export default function App() {
   }, [navPromptObstacleId])
 
   const activePolyline = activeRoute?.polyline
+  const mappedAlerts = useMemo(() => activePolyline && localPaths.features
+    ? campusAlerts(localPaths.features, activePolyline, needsGroup) : [],
+    [localPaths.features, activePolyline, needsGroup])
+  const announced = useRef(new Set<string>())
+  const warnNearby = useEffectEvent((point: LatLng) => {
+    if (!activeRoute || !voice.enabled || !voice.supported || navStepIndex >= activeRoute.steps.length) return
+    const warn = (id: string, coords: LatLng, message: string) => {
+      if (announced.current.has(id) || haversineMeters(point, coords) > 30) return
+      announced.current.add(id)
+      voice.speak(message, false, true)
+    }
+    for (const { obstacle, challenge } of activeRoute.matchedObstacles) {
+      if (challenge !== 'passable') warn('report/' + obstacle.id, obstacle.coords,
+        'Caution. Reported obstacle nearby. ' + obstacle.title)
+    }
+    for (const alert of mappedAlerts) {
+      warn('map/' + alert.id, alert.coords, 'Caution. The campus map indicates ' + alert.label + ' nearby.')
+    }
+  })
+  useEffect(() => {
+    if (navigating && gpsPosition && activePolyline && pointToPolylineDistance(gpsPosition, activePolyline).distance <= 25)
+      warnNearby(gpsPosition)
+  }, [navigating, gpsPosition, activePolyline, mappedAlerts, activeRoute, voice.enabled])
   const advanceAtGpsPoint = useEffectEvent((point: LatLng) => {
     const current = activeRoute?.steps[navStepIndex]
     const next = activeRoute?.steps[navStepIndex + 1]
     if (!current || !next || haversineMeters(point, next.coords) > 12
       || haversineMeters(current.coords, next.coords) < 12) return
     setNavStepIndex(navStepIndex + 1)
-    voice.speak(next.instruction)
+    voice.speak(next.instruction, false, true)
   })
   useEffect(() => {
     if (!navigating || !activePolyline || !navigator.geolocation) return
@@ -432,14 +463,15 @@ export default function App() {
     setSelectedObstacleId(null)
     setSelectedPlace(null)
 
-    const firstStep = activeRoute.steps[0]
-    const warningNote =
-      activeRoute.matchedObstacles.length > 0
-        ? ` Watch for ${activeRoute.matchedObstacles.length} reported obstacle${activeRoute.matchedObstacles.length === 1 ? '' : 's'} along this route.`
-        : ''
-    if (firstStep) {
-      voice.speak(`Starting navigation via ${activeRoute.name}. ${firstStep.instruction}${warningNote}`)
-    }
+    announced.current.clear()
+    const reports = activeRoute.matchedObstacles.filter(m => m.challenge !== 'passable').length
+    const reportNote = reports + ' reported obstacle' + (reports === 1 ? '' : 's') + '. ' +
+      (obstacleSyncStatus === 'connected' ? '' : 'Reports may be incomplete. ')
+    const mapNote = localPaths.features?.length
+      ? mappedAlerts.length + ' potential mapped barrier' + (mappedAlerts.length === 1 ? '' : 's') + ' near this route.'
+      : 'Campus map data unavailable.'
+    voice.speak('Starting navigation via ' + activeRoute.name + '. ' + reportNote + mapNote + ' Access is unverified.')
+    voice.speak(activeRoute.steps[0].instruction, false, true)
   }
 
   function handleNextStep() {
@@ -776,10 +808,16 @@ export default function App() {
         campusFocus={campusFocus}
         location={navigating ? gpsPosition : location}
         showTraffy={showTraffy}
-        osmFeatures={osm.features}
+        osmFeatures={displayedPaths}
         onOsmSelect={feature => {
           if (navigating || isPicking) return
-          osm.select(feature)
+          if (localPaths.enabled && localPaths.features?.includes(feature)) {
+            osm.clear()
+            localPaths.select(feature)
+          } else {
+            localPaths.clear()
+            osm.select(feature)
+          }
           setDrawerState({ open: true, tab: 'layers' })
         }}
         places={routePlaces.filter(place => directionsOpen && (place.id === origin?.id || place.id === destination?.id))}
@@ -819,7 +857,7 @@ export default function App() {
         onOpenReportAt={(coords, label) => { if (!isPicking && !navigating) handleOpenReport(coords, label) }}
       />
 
-      {osm.enabled && <a className="ap-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+      {(osm.enabled || localPaths.enabled || navigating) && <a className="ap-osm-credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
         © OpenStreetMap contributors
       </a>}
 
@@ -953,6 +991,9 @@ export default function App() {
           <NavigationPanel confirmationProfile={confirmationProfile}
             route={activeRoute}
             stepIndex={navStepIndex}
+            campusNotice={localPaths.features?.length
+              ? 'Potential mapped barriers near route: ' + mappedAlerts.length + '. Access unverified.'
+              : 'Campus map data unavailable.'}
             voiceEnabled={voice.enabled}
             voiceSupported={voice.supported}
             isOnline={isOnline}
@@ -1028,7 +1069,7 @@ export default function App() {
         layers={{
           mapLayer, onMapLayerChange: handleMapLayerChange,
           showObstacles, setShowObstacles,
-          showTraffy, setShowTraffy, osm, activeCategoryFilter, setActiveCategoryFilter,
+          showTraffy, setShowTraffy, osm, localPaths, activeCategoryFilter, setActiveCategoryFilter,
         }}
         campus={campus}
         theme={theme}
