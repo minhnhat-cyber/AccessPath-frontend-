@@ -37,7 +37,8 @@ export function computeThailandBbox(polyline?: LatLng[]): string | undefined {
 
 type FeedResult = OsmResult | { campus: CampusId; layer: 'local'; features: OsmFeature[]; truncated: boolean }
 function useFeed(campus: CampusId, layer: FeedResult['layer'], enabled: boolean, bbox?: string) {
-  const [result, setResult] = useState<FeedResult>()
+  const [result, setResult] = useState<{ key: string; data: FeedResult }>()
+  const [attempt, retry] = useState(0)
   const key = campus + '/' + layer + (layer === 'local' && bbox ? '/' + bbox : '')
   const [failure, setFailure] = useState<string>()
   useEffect(() => {
@@ -48,35 +49,35 @@ function useFeed(campus: CampusId, layer: FeedResult['layer'], enabled: boolean,
       if (!response.ok) throw new Error()
       const data = await response.json() as FeedResult
       data.layer ??= 'access'
-      if (data.layer !== layer || data.campus !== campus) throw new Error()
-      if (!controller.signal.aborted) { setResult(data); setFailure(undefined) }
+      if (data.layer !== layer || data.campus !== campus || !Array.isArray(data.features)) throw new Error()
+      if (!controller.signal.aborted) { setResult({ key, data }); setFailure(undefined) }
     }).catch(() => {
       if (!controller.signal.aborted) { setFailure(key); setResult(undefined) }
     })
     return () => controller.abort()
-  }, [campus, enabled, layer, key, bbox])
-  return { current: enabled && result?.campus === campus ? result : undefined, failed: failure === key }
+  }, [campus, enabled, layer, key, bbox, attempt])
+  return { current: enabled && result?.key === key ? result.data : undefined, failed: failure === key, retry: () => retry(n => n + 1) }
 }
 
-export function useOsmAccessibility(campus: CampusId, auto = false, routeBbox?: string) {
+export function useOsmAccessibility(campus: CampusId, auto = false, routeBbox?: string, local = false) {
   const [enabled, setEnabled] = useState(false)
   const [layer, setLayer] = useState<OsmResult['layer']>('access')
   const [selected, setSelected] = useState<{ campus: CampusId; feature: OsmFeature }>()
-  const access = useFeed(campus, 'access', auto || (enabled && layer === 'access'))
-  const paths = useFeed(campus, 'paths', auto || (enabled && layer === 'paths'))
-  const local = useFeed(campus, 'local', auto, routeBbox)
-  const feed = layer === 'access' ? access : paths
+  const access = useFeed(campus, 'access', (!local && auto) || (!local && enabled && layer === 'access'))
+  const paths = useFeed(campus, 'paths', (!local && auto) || (!local && enabled && layer === 'paths'))
+  const saved = useFeed(campus, 'local', local, routeBbox)
+  const feed = local ? saved : layer === 'access' ? access : paths
   const current = enabled && feed.current?.layer !== 'local' ? feed.current : undefined
-  const features = current?.features
+  const features = local ? saved.current?.features : current?.features
   return {
     enabled, setEnabled, features, layer, setLayer, current,
-    access: access.current?.features, paths: paths.current?.features, local: local.current?.features,
-    selected: selected?.campus === campus && features?.includes(selected.feature) ? selected.feature : undefined,
+    access: access.current?.features, paths: paths.current?.features, local, retry: feed.failed ? feed.retry : undefined,
+    selected: enabled && selected?.campus === campus && features?.includes(selected.feature) ? selected.feature : undefined,
     select: (feature: OsmFeature) => setSelected({ campus, feature }),
     clear: () => setSelected(undefined),
-    message: !current ? feed.failed ? 'OpenStreetMap data is unavailable. Turn the layer off and on to retry.' : 'Loading OpenStreetMap information…'
+    message: !feed.current ? feed.failed ? 'OpenStreetMap data is unavailable. Turn the layer off and on to retry.' : 'Loading OpenStreetMap information…'
       : !features?.length ? 'No matching OSM information found near this campus. Accessibility remains unknown.'
-      : `${features.length} mapped features near this campus.${current.truncated ? ' Showing the first 300 results.' : ''}`,
+      : `${features.length} mapped features near this campus.${feed.current.truncated ? ' Results truncated.' : ''}`,
     fetchedAt: current?.fetchedAt,
   }
 }

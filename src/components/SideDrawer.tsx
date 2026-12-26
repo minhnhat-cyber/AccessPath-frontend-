@@ -3,7 +3,7 @@ import CloseRoundedIcon from '@mui/icons-material/CloseRounded'
 import RouteRoundedIcon from '@mui/icons-material/RouteRounded'
 import ArrowBackRoundedIcon from '@mui/icons-material/ArrowBackRounded'
 import LayersRoundedIcon from '@mui/icons-material/LayersRounded'
-import { OsmLayerControl } from './OsmLayerControl'
+import { OsmFeatureDetails, OsmLayerControl } from './OsmLayerControl'
 import type { MapLayerType } from './MapCanvas'
 import type { useOsmAccessibility } from '../hooks/useOsmAccessibility'
 import FlagRoundedIcon from '@mui/icons-material/FlagRounded'
@@ -21,6 +21,7 @@ interface LayerSettings {
   setShowObstacles: (value: boolean) => void
   activeCategoryFilter: string
   setActiveCategoryFilter: (category: string) => void
+  localPaths: ReturnType<typeof useOsmAccessibility>
   osm: ReturnType<typeof useOsmAccessibility>
   showTraffy: boolean
   setShowTraffy: (value: boolean) => void
@@ -28,6 +29,8 @@ interface LayerSettings {
 
 function Layers({ layers, theme }: { layers: LayerSettings; theme: 'light' | 'dark' }) {
   return <div className="ap-options">
+    <OsmFeatureDetails layer={layers.localPaths} />
+    <OsmFeatureDetails layer={layers.osm} />
     <label>Map type
       <select className="form-select" value={layers.mapLayer === 'satellite' ? 'satellite' : 'street'}
         onChange={e => layers.onMapLayerChange(e.target.value === 'satellite' ? 'satellite' : theme === 'dark' ? 'dark' : 'default')}>
@@ -51,6 +54,7 @@ function Layers({ layers, theme }: { layers: LayerSettings; theme: 'light' | 'da
       <label><input type="checkbox" checked={layers.showTraffy}
         onChange={e => layers.setShowTraffy(e.target.checked)} /> Traffy reports on Google Maps</label>
       <OsmLayerControl layer={layers.osm} />
+      <OsmLayerControl layer={layers.localPaths} />
     </div>
   </div>
 }

@@ -22,6 +22,7 @@ import type { EvaluatedRoute, RouteStep } from '../types/accesspath'
 interface NavigationPanelProps {
   confirmationProfile: string
   route: EvaluatedRoute
+  campusNotice: string
   stepIndex: number
   voiceEnabled: boolean
   voiceSupported: boolean
@@ -62,6 +63,7 @@ function ManeuverIcon({ maneuver }: { maneuver: RouteStep['maneuver'] }) {
 export function NavigationPanel({
   confirmationProfile,
   route,
+  campusNotice,
   stepIndex,
   voiceEnabled,
   voiceSupported,
@@ -118,6 +120,7 @@ export function NavigationPanel({
           <div className="small mb-2">
             {stepMeters ? 'Estimated remaining' : 'Route total'} · {Math.ceil(route.durationMinutes * fraction)} min · {formatDistance(Math.round(route.distanceMeters * fraction))}
           </div>
+          <div className="small mb-2">{campusNotice}</div>
           {voiceSupported && (
           <div className="d-flex gap-2 flex-wrap">
             <button
